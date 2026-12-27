@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -112,6 +113,9 @@ func (r *Runner) LiveResults() []TesterResult {
 	}
 
 	pktCount := r.recvCfgPkt
+	if pktCount < 1 {
+		pktCount = 10
+	}
 	maxLoss := r.recvCfgLoss
 	ipBuf := make(net.IP, 4)
 
@@ -301,51 +305,88 @@ func (r *Runner) doSend(cfg TesterConfig, ranges *IPRangeSet, cancel <-chan stru
 	if packetCount < 1 {
 		packetCount = 10
 	}
+	workers := cfg.Concurrency
+	if workers < 1 {
+		workers = 1
+	}
+	if workers > 256 {
+		workers = 256
+	}
 
-	log.Printf("[tester-sender] protocol=%s dst=%s sources=%d packets_per_ip=%d",
-		cfg.Protocol, dstIP, total, packetCount)
+	log.Printf("[tester-sender] protocol=%s dst=%s sources=%d packets_per_ip=%d concurrency=%d",
+		cfg.Protocol, dstIP, total, packetCount, workers)
 
-	var sent, errCount int
-	var idx int
+	type sendJob struct {
+		ip  [4]byte
+		idx int
+	}
+	jobs := make(chan sendJob, workers*4)
+	var sent, errCount, doneIPs atomic.Int64
+	var wg sync.WaitGroup
+
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for job := range jobs {
+				select {
+				case <-cancel:
+					return
+				default:
+				}
+				srcIP := net.IP(job.ip[:])
+				for p := 0; p < packetCount; p++ {
+					var pkt []byte
+					seq := uint16((job.idx*packetCount + p) % 65536)
+					switch cfg.Protocol {
+					case "tcp":
+						pkt = BuildTCPSyn(srcIP, dstIP, cfg.DstPort)
+					case "icmp":
+						pkt = BuildICMPEcho(srcIP, dstIP, uint16(job.idx+1), seq)
+					default:
+						pkt = BuildICMPEcho(srcIP, dstIP, uint16(job.idx+1), seq)
+					}
+					if err := syscall.Sendto(fd, pkt, 0, &addr); err != nil {
+						errCount.Add(1)
+						continue
+					}
+					sent.Add(1)
+				}
+				done := doneIPs.Add(1)
+				if total > 0 && (done%64 == 0 || done == total) {
+					r.mu.Lock()
+					r.state.Progress = int(done * 100 / total)
+					r.mu.Unlock()
+				}
+			}
+		}()
+	}
+
+	idx := 0
 	ranges.IterateIPs(func(srcIP net.IP) bool {
-		// Check cancel
+		var ip4 [4]byte
+		copy(ip4[:], srcIP.To4())
 		select {
 		case <-cancel:
 			return false
-		default:
+		case jobs <- sendJob{ip: ip4, idx: idx}:
+			idx++
+			return true
 		}
-
-		for p := 0; p < packetCount; p++ {
-			var pkt []byte
-			seq := uint16((idx*packetCount + p) % 65536)
-			switch cfg.Protocol {
-			case "tcp":
-				pkt = BuildTCPSyn(srcIP, dstIP, cfg.DstPort)
-			case "icmp":
-				pkt = BuildICMPEcho(srcIP, dstIP, uint16(idx+1), seq)
-			}
-
-			if err := syscall.Sendto(fd, pkt, 0, &addr); err != nil {
-				errCount++
-				continue
-			}
-			sent++
-		}
-
-		idx++
-		r.mu.Lock()
-		r.state.Progress = int(int64(idx) * 100 / total)
-		r.mu.Unlock()
-		return true
 	})
+	close(jobs)
+	wg.Wait()
 
-	log.Printf("[tester-sender] done -- sent: %d, errors: %d", sent, errCount)
+	log.Printf("[tester-sender] done -- sent: %d, errors: %d", sent.Load(), errCount.Load())
 	return nil
 }
 
 // flushInterimResults writes current received IPs to the results file.
 // Called periodically (every 5 min) and at the end of the test.
 func (r *Runner) flushInterimResults(packetCount int, maxLoss float64) {
+	if packetCount < 1 {
+		packetCount = 10
+	}
 	r.recvMu.RLock()
 	if len(r.received) == 0 {
 		r.recvMu.RUnlock()
@@ -360,10 +401,24 @@ func (r *Runner) flushInterimResults(packetCount int, maxLoss float64) {
 	r.recvMu.RUnlock()
 
 	tmpDir := r.getTmpDir()
-	os.MkdirAll(tmpDir, 0755)
-	stablePath := filepath.Join(tmpDir, "tester-results.jsonl")
+	_ = os.MkdirAll(tmpDir, 0755)
 
-	f, err := os.Create(stablePath)
+	r.mu.Lock()
+	stablePath := r.resultsFile
+	if stablePath == "" {
+		if tf, err := os.CreateTemp(tmpDir, "tester-results-*.jsonl"); err == nil {
+			stablePath = tf.Name()
+			_ = tf.Close()
+			r.resultsFile = stablePath
+		} else {
+			stablePath = filepath.Join(tmpDir, "tester-results.jsonl")
+			r.resultsFile = stablePath
+		}
+	}
+	r.mu.Unlock()
+
+	tmpPath := stablePath + ".tmp"
+	f, err := os.Create(tmpPath)
 	if err != nil {
 		log.Printf("[tester-receiver] flush error: %v", err)
 		return
@@ -385,7 +440,7 @@ func (r *Runner) flushInterimResults(packetCount int, maxLoss float64) {
 			passedCount++
 		}
 
-		enc.Encode(TesterResult{
+		_ = enc.Encode(TesterResult{
 			IP:       ipBuf.String(),
 			Received: count,
 			Sent:     packetCount,
@@ -394,13 +449,13 @@ func (r *Runner) flushInterimResults(packetCount int, maxLoss float64) {
 		})
 		batch++
 		if batch%1000 == 0 {
-			f.Sync()
+			_ = f.Sync()
 		}
 	}
-	f.Close()
+	_ = f.Close()
+	_ = os.Rename(tmpPath, stablePath)
 
 	r.mu.Lock()
-	r.resultsFile = stablePath
 	r.state.PassedCount = passedCount
 	r.state.RecvCount = len(snapshot)
 	r.mu.Unlock()

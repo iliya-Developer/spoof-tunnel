@@ -3,6 +3,7 @@ package relay
 import (
 	"log"
 	"net"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -22,6 +23,8 @@ type LocalConfig struct {
 	SendTransport string // "tcp", "udp", "icmp", "icmpv6"
 	RecvTransport string // "tcp", "udp", "icmp", "icmpv6"
 	XDPInterface  string // network interface for XDP (empty = disabled)
+	PSK           string // optional pre-shared key for packet authentication
+	StatsFile     string // optional JSON stats output path
 }
 
 type Local struct {
@@ -29,14 +32,22 @@ type Local struct {
 	udpConn *net.UDPConn
 	sender  transport.Sender
 	recver  transport.Receiver
+	auth    *PacketAuth
 
 	lastAppAddr atomic.Pointer[net.UDPAddr]
+	sessionsMu  sync.Mutex
+	sessions    map[string]int64
 
-	up       atomic.Uint64
-	down     atomic.Uint64
-	upPkts   atomic.Uint64
-	downPkts atomic.Uint64
+	up        atomic.Uint64
+	down      atomic.Uint64
+	upPkts    atomic.Uint64
+	downPkts  atomic.Uint64
+	authDrops atomic.Uint64
 
+	startTime      time.Time
+	closed         atomic.Bool
+	doneCh         chan struct{}
+	wg             sync.WaitGroup
 	icmpSuppressed bool
 }
 
@@ -49,7 +60,7 @@ func NewLocal(cfg LocalConfig) (*Local, error) {
 	}
 
 	icmpSuppressed := false
-	if cfg.RecvTransport == transport.TransportICMP || cfg.RecvTransport == transport.TransportICMPv6 {
+	if cfg.RecvTransport == transport.TransportICMP {
 		if suppressICMPEchoReply() {
 			icmpSuppressed = true
 		}
@@ -110,28 +121,68 @@ func NewLocal(cfg LocalConfig) (*Local, error) {
 		udpConn:        udpConn,
 		sender:         sender,
 		recver:         recver,
+		auth:           NewPacketAuth(cfg.PSK),
+		sessions:       make(map[string]int64),
+		startTime:      time.Now(),
+		doneCh:         make(chan struct{}),
 		icmpSuppressed: icmpSuppressed,
 	}, nil
 }
 
 func (l *Local) Run() {
-	go l.uplinkLoop()
-	go l.statsLoop()
+	l.wg.Add(2)
+	go func() {
+		defer l.wg.Done()
+		l.uplinkLoop()
+	}()
+	go func() {
+		defer l.wg.Done()
+		l.statsLoop()
+	}()
 	l.downlinkLoop()
+}
+
+func (l *Local) recordClient(addr *net.UDPAddr) {
+	l.lastAppAddr.Store(addr)
+	now := time.Now().Unix()
+	key := addr.String()
+	l.sessionsMu.Lock()
+	l.sessions[key] = now
+	l.sessionsMu.Unlock()
+}
+
+func (l *Local) activeClientCount() int {
+	cutoff := time.Now().Unix() - 60
+	l.sessionsMu.Lock()
+	defer l.sessionsMu.Unlock()
+	for k, ts := range l.sessions {
+		if ts < cutoff {
+			delete(l.sessions, k)
+		}
+	}
+	return len(l.sessions)
 }
 
 func (l *Local) uplinkLoop() {
 	buf := make([]byte, 65536)
 	for {
+		if l.closed.Load() {
+			return
+		}
+		_ = l.udpConn.SetReadDeadline(time.Now().Add(1 * time.Second))
 		n, addr, err := l.udpConn.ReadFromUDP(buf)
 		if err != nil {
+			if l.closed.Load() {
+				return
+			}
 			continue
 		}
 		if n == 0 {
 			continue
 		}
-		l.lastAppAddr.Store(addr)
-		if err := l.sender.Send(buf[:n], l.cfg.RemoteIP, l.cfg.RemotePort); err != nil {
+		l.recordClient(addr)
+		wire := l.auth.Seal(buf[:n])
+		if err := l.sender.Send(wire, l.cfg.RemoteIP, l.cfg.RemotePort); err != nil {
 			continue
 		}
 		l.up.Add(uint64(n))
@@ -148,32 +199,91 @@ func (l *Local) downlinkLoop() {
 		if len(data) == 0 {
 			continue
 		}
+		payload, ok := l.auth.Open(data)
+		if !ok {
+			l.authDrops.Add(1)
+			continue
+		}
 		appAddr := l.lastAppAddr.Load()
 		if appAddr == nil {
 			continue
 		}
-		if _, err := l.udpConn.WriteToUDP(data, appAddr); err != nil {
+		if _, err := l.udpConn.WriteToUDP(payload, appAddr); err != nil {
 			continue
 		}
-		l.down.Add(uint64(len(data)))
+		l.down.Add(uint64(len(payload)))
 		l.downPkts.Add(1)
 	}
 }
 
 func (l *Local) statsLoop() {
-	ticker := time.NewTicker(30 * time.Second)
+	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
-	for range ticker.C {
-		log.Printf("[local] stats: up=%d pkts (%s) | down=%d pkts (%s)",
-			l.upPkts.Load(), formatBytes(l.up.Load()),
-			l.downPkts.Load(), formatBytes(l.down.Load()))
+
+	var prevUp, prevDown uint64
+	prevTime := time.Now()
+	ticks := 0
+
+	for {
+		select {
+		case <-l.doneCh:
+			return
+		case now := <-ticker.C:
+			up := l.up.Load()
+			down := l.down.Load()
+			dt := now.Sub(prevTime).Seconds()
+			if dt <= 0 {
+				dt = 1
+			}
+			upBps := uint64(float64(up-prevUp) / dt)
+			downBps := uint64(float64(down-prevDown) / dt)
+			prevUp, prevDown, prevTime = up, down, now
+
+			writeStatsSnapshot(l.cfg.StatsFile, StatsSnapshot{
+				Mode:          "local",
+				UpBytes:       up,
+				DownBytes:     down,
+				UpPkts:        l.upPkts.Load(),
+				DownPkts:      l.downPkts.Load(),
+				UpBps:         upBps,
+				DownBps:       downBps,
+				AuthDrops:     l.authDrops.Load(),
+				ActiveClients: l.activeClientCount(),
+				UptimeSec:     int64(now.Sub(l.startTime).Seconds()),
+				UpdatedAt:     now.Unix(),
+			})
+
+			ticks++
+			if ticks%15 == 0 {
+				log.Printf("[local] stats: up=%d pkts (%s) | down=%d pkts (%s) | drops=%d",
+					l.upPkts.Load(), formatBytes(up),
+					l.downPkts.Load(), formatBytes(down),
+					l.authDrops.Load())
+			}
+		}
 	}
 }
 
 func (l *Local) Close() {
-	l.udpConn.Close()
-	l.sender.Close()
-	l.recver.Close()
+	if l.closed.Swap(true) {
+		return
+	}
+	close(l.doneCh)
+	_ = l.udpConn.Close()
+	_ = l.sender.Close()
+	_ = l.recver.Close()
+	l.wg.Wait()
+	writeStatsSnapshot(l.cfg.StatsFile, StatsSnapshot{
+		Mode:          "local",
+		UpBytes:       l.up.Load(),
+		DownBytes:     l.down.Load(),
+		UpPkts:        l.upPkts.Load(),
+		DownPkts:      l.downPkts.Load(),
+		AuthDrops:     l.authDrops.Load(),
+		ActiveClients: l.activeClientCount(),
+		UptimeSec:     int64(time.Since(l.startTime).Seconds()),
+		UpdatedAt:     time.Now().Unix(),
+	})
 	if l.icmpSuppressed {
 		restoreICMPEchoReply()
 	}

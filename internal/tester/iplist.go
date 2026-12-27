@@ -184,7 +184,7 @@ func parseCIDRToRange(cidr string) ([]IPRange, error) {
 	start := binary.BigEndian.Uint32(ip.Mask(ipNet.Mask))
 	ones, bits := ipNet.Mask.Size()
 	hostBits := uint(bits - ones)
-	end := start | ((1 << hostBits) - 1)
+	end := uint32(uint64(start) | ((uint64(1) << hostBits) - 1))
 	return []IPRange{{Start: start, End: end}}, nil
 }
 
