@@ -1,33 +1,34 @@
 @import "tailwindcss";
 
-/* Spoof Tunnel Control Panel — Data Terminal Art Direction */
+/* Spoof Tunnel Control Panel — Deep Obsidian & Indigo Theme */
 :root {
-  --ground: #171719;
-  --surface: #131217;
-  --raised: #212023;
-  --active: #212023;
-  --border: #222224;
-  --rule: #1b1a1f;
-  --control: #3a3a3e;
-  --text: #ffffff;
-  --muted: #9a9ca3;
-  --faint: #8a8c92;
-  --accent: #4a8ad6;
-  --primary: #ffffff;
-  --primary-ink: #131217;
-  --positive: #44a282;
-  --negative: #e5566f;
-  --warning: #d9a441;
-  --pill-positive-bg: #1b2828;
-  --pill-positive-ink: #5fc39c;
-  --pill-negative-bg: #2c1a20;
-  --pill-negative-ink: #e5566f;
-  --pill-warning-bg: #2a2416;
-  --pill-warning-ink: #d9a441;
-  --pill-neutral-bg: #212023;
-  --pill-neutral-ink: #bdbdc0;
-  --grid: #222224;
-  --shadow: 0 12px 28px rgba(0, 0, 0, 0.24);
+  --ground: #0a0a0f;
+  --surface: #12121a;
+  --raised: #16161f;
+  --active: #1e1e2a;
+  --border: #2a2a3a;
+  --rule: #1c1c28;
+  --control: #2e2e42;
+  --text: #e4e4ef;
+  --muted: #8888a0;
+  --faint: #72728a;
+  --accent: #6366f1;
+  --accent-hover: #818cf8;
+  --primary: #6366f1;
+  --primary-ink: #ffffff;
+  --positive: #22c55e;
+  --negative: #ef4444;
+  --warning: #f59e0b;
+  --pill-positive-bg: rgba(34, 197, 94, 0.14);
+  --pill-positive-ink: #4ade80;
+  --pill-negative-bg: rgba(239, 68, 68, 0.14);
+  --pill-negative-ink: #f87171;
+  --pill-warning-bg: rgba(245, 158, 11, 0.14);
+  --pill-warning-ink: #fbbf24;
+  --pill-neutral-bg: #1e1e2a;
+  --pill-neutral-ink: #b4b4c8;
+  --grid: #222232;
+  --shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
 
   --font: "Public Sans", "Vazirmatn", system-ui, -apple-system, "Segoe UI", sans-serif;
   --fs-title: 24px;
@@ -40,8 +41,8 @@
   --pad: 28px;
   --gap: 20px;
   --card-pad: 20px;
-  --radius-card: 6px;
-  --radius-control: 6px;
+  --radius-card: 10px;
+  --radius-control: 8px;
   --control-height: 36px;
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -450,7 +451,7 @@ th.n, td.n { text-align: end; }
 .btn:hover { background: var(--raised); }
 .btn:active { transform: translateY(1px); }
 .btn.primary { background: var(--primary); color: var(--primary-ink); border-color: transparent; }
-.btn.primary:hover { opacity: 0.92; }
+.btn.primary:hover { background: var(--accent-hover, var(--primary)); opacity: 0.95; }
 .btn.danger { color: var(--negative); border-color: var(--pill-negative-bg); }
 .btn.sm { min-height: 30px; padding: 0 10px; font-size: var(--fs-small); }
 .btn.xs { min-height: 24px; padding: 0 8px; font-size: 11px; }
