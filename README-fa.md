@@ -40,9 +40,9 @@
 
 بنابراین، یک جعل استاندارد یک طرفه کافی نبود. ما به یک مکانیسم جعل متقابل دو طرفه قوی نیاز داشتیم که در آن کلاینت و سرور هر دو هدر IP خود را جعل می‌کنند و نمونه‌های از پیش تعیین‌شده‌ای هستند که به خوبی از IPهای فیزیکی واقعی یکدیگر آگاه هستند و آنها را قادر می‌سازد تا علی‌رغم مسیریابی نامتقارن و جعلی، یک ارتباط منطقی برقرار کرده و حفظ کنند.
 
-## نصب سریع(هسته تانل و پنل GUI):
+## نصب سریع (هسته تانل و پنل GUI):
 ```bash
-bash <(curl -Ls https://raw.githubusercontent.com/ParsaKSH/spoof-tunnel/main/panel/install.sh)
+bash <(curl -Ls https://raw.githubusercontent.com/iliya-Developer/spoof-tunnel/main/panel/install.sh)
 ```
 
 ## ۱. معماری هسته: Mutual IP Spoofing
@@ -170,19 +170,24 @@ mtu 1280 پیشنهاد می‌شود.
   ---
 
   <details>
-<summary>📌 پنل وب GUI</summary>
+<summary>📌 ویژگی‌های نسخه v3.2+ و پنل وب GUI</summary>
 
-از نسخه v2 به بعد، در جهت سهولت در استفاده،‌ پنل وب قرار داده شده است؛ می‌توانید آن را با استفاده از اسکریپت نصب واقع در مسیر:
-`https://github.com/ParsaKSH/spoof-tunnel/blob/main/panel/install.sh`
-دانلود و نصب کنید، روی سرور های ایران باید عملیات داخل اسکریپت را بصورت دستی انجام دهید.
+### قابلیت‌های جدید نسخه v3.2.0
+- **شتاب‌دهنده دریافت XDP/eBPF:** اتصال مستقیم فیلتر eBPF XDP به کارت شبکه (`--xdp-interface eth0` یا انتخاب از پنل) برای کاهش سربار کرنل در ترافیک بالا.
+- **احراز هویت اختیاری پکت با HMAC-SHA256 (`--psk`):** جلوگیری از تزریق پکت جعلی و حملات Replay با هدر ۱۴ بایتی؛ در صورت خالی بودن `psk` سازگاری کامل با نسخه v3.1.0 حفظ می‌شود.
+- **تله‌متری زنده ترافیک (`--stats-file`):** نمایش لحظه‌ای سرعت آپلود/دانلود، تعداد پکت‌ها و نمودار زنده در پنل وب.
+- **پنل وب ریسپانسیو دوزبانه (فارسی RTL / انگلیسی، تم تیره و روشن):** طراحی جدید برای موبایل، تبلت و دسکتاپ همراه با لاگ زنده WebSocket، خروجی آماده **Peer Config** برای سرور مقابل و اعمال مستقیم IPهای تست‌شده روی تانل.
+- **نصب‌کننده بهبودیافته (`panel/install.sh`):** تنظیم خودکار `rp_filter=0` و `ip_forward=1`، پشتیبانی از `--upgrade` / `--uninstall` و متغیر `GITHUB_MIRROR`.
 
-تمام قابلیت های هسته، از جمله خود تانل و ماژول tester در پنل پوشش داده شده اند.
+### نصب و ارتقای پنل
+```bash
+bash <(curl -Ls https://raw.githubusercontent.com/iliya-Developer/spoof-tunnel/main/panel/install.sh)
+```
 
-<p align="center">
-  <img  alt="image" src="https://github.com/user-attachments/assets/38296eb4-aaf8-4fef-a3ba-f8f6d3978c6b" width="48%" />
-  <img width="48%"  alt="image" src="https://github.com/user-attachments/assets/81dabbae-3a14-4b35-aa81-c895b80444fe" />
-  <img width="48%"  alt="image" src="https://github.com/user-attachments/assets/13970857-57d9-42bf-b738-4ad86de14787" />
-</p>
+برای ارتقا بدون حذف دیتابیس و رمز عبور فعلی:
+```bash
+bash <(curl -Ls https://raw.githubusercontent.com/iliya-Developer/spoof-tunnel/main/panel/install.sh) --upgrade
+```
 </details>
 
 ---
@@ -304,7 +309,7 @@ sudo ./spoof -c client-config.json
 
 سپس پروژه را از گیتهاب کلون کنید.
 ```bash
-git clone --depth=1 https://github.com/ParsaKSH/spoof-tunnel.git
+git clone --depth=1 https://github.com/iliya-Developer/spoof-tunnel.git
 ```
 
 وارد دایرکتوری پروژه شوید

@@ -171,20 +171,26 @@ This module requires two servers (nodes) — one acts as **sender**, the other a
 ---
 
 <details>
-<summary>📌 Web GUI Panel</summary>
+<summary>📌 v3.2+ Features & Web GUI Panel</summary>
 
-Starting from v2, a web management panel is included for ease of use. Install it using the install script at:
-`https://github.com/ParsaKSH/spoof-tunnel/blob/main/panel/install.sh`
+### What's New in v3.2.0
+- **XDP/eBPF Zero-Copy Receive Acceleration:** Attach an eBPF XDP filter directly to your NIC (`--xdp-interface eth0` or via the panel NIC selector) to bypass kernel socket overhead on high-throughput links.
+- **Optional HMAC-SHA256 Packet Authentication (`--psk`):** Protect tunnel endpoints against spoofed injection and replay attacks with a 14-byte authenticated header (`[magic:2][seq:4][hmac_trunc:8]`). Leave `psk` empty for full backward compatibility with v3.1.0.
+- **Live Throughput Telemetry (`--stats-file`):** Real-time uplink/downlink byte & packet rates, auth drop counters, and rolling SVG throughput charts in the web panel.
+- **Responsive Bilingual Web Panel (EN/FA RTL, Dark/Light):** Redesigned mobile-first control panel with live WebSocket logs, one-click opposite-server **Peer Config** export, and direct **Apply Passed IPs** from the Spoof Tester.
+- **Hardened Installer (`panel/install.sh`):** Automatic `rp_filter=0` / `ip_forward=1` sysctl tuning, `--upgrade` / `--uninstall` flags, and `GITHUB_MIRROR` support.
 
-On Iran-based servers, you may need to run the script steps manually.
+### Web Panel Installation
+```bash
+bash <(curl -Ls https://raw.githubusercontent.com/iliya-Developer/spoof-tunnel/main/panel/install.sh)
+```
 
-All core features — including the tunnel instances and the tester module — are fully accessible through the panel.
+Upgrade an existing installation while keeping your database and credentials:
+```bash
+bash <(curl -Ls https://raw.githubusercontent.com/iliya-Developer/spoof-tunnel/main/panel/install.sh) --upgrade
+```
 
-<p align="center">
-  <img alt="image" src="https://github.com/user-attachments/assets/38296eb4-aaf8-4fef-a3ba-f8f6d3978c6b" width="48%" />
-  <img width="48%" alt="image" src="https://github.com/user-attachments/assets/81dabbae-3a14-4b35-aa81-c895b80444fe" />
-  <img width="48%" alt="image" src="https://github.com/user-attachments/assets/13970857-57d9-42bf-b738-4ad86de14787" />
-</p>
+All core features — tunnel instances, XDP interface selection, PSK generation, peer config export, live logs, and the concurrent spoof tester — are accessible through the panel.
 </details>
 
 ---
@@ -304,7 +310,7 @@ Spoof Tunnel is developed in both Go and Rust. To build from source yourself (in
 
 Clone the repository:
 ```bash
-git clone --depth=1 https://github.com/ParsaKSH/spoof-tunnel.git
+git clone --depth=1 https://github.com/iliya-Developer/spoof-tunnel.git
 ```
 
 Enter the project directory:
@@ -338,6 +344,9 @@ make all
 | spoof-port | int | Source port placed in outgoing packets (for TCP/UDP) |
 | send-transport | string | Transport the client uses to send packets (ICMP/ICMPv6/TCP/UDP) |
 | recv-transport | string | Transport the server uses to send packets back (ICMP/ICMPv6/TCP/UDP) |
+| xdp_interface | string | Optional NIC name for XDP/eBPF receive acceleration (e.g. `eth0`) |
+| psk | string | Optional pre-shared key for HMAC-SHA256 packet authentication |
+| stats_file | string | Optional JSON path for live throughput telemetry snapshots |
 
 ---
 
