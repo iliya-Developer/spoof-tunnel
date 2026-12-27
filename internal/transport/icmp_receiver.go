@@ -4,6 +4,7 @@ package transport
 import "C"
 import (
 	"net"
+	"sync"
 	"sync/atomic"
 	"unsafe"
 )
@@ -14,6 +15,7 @@ type ICMPReceiver struct {
 	closed atomic.Bool
 	pktCh  chan receivedPacket
 	doneCh chan struct{}
+	wg     sync.WaitGroup
 }
 
 // NewICMPReceiver creates an ICMP receiver backed by Rust.
@@ -36,11 +38,15 @@ func NewICMPReceiver(cfg ReceiverConfig) (*ICMPReceiver, error) {
 		pktCh:  make(chan receivedPacket, 256),
 		doneCh: make(chan struct{}),
 	}
+	r.wg.Add(1)
 	go r.readLoop()
 	return r, nil
 }
 
 func (r *ICMPReceiver) readLoop() {
+	defer r.wg.Done()
+	defer close(r.pktCh)
+
 	buf := make([]byte, 65536)
 	var srcIPBuf [4]byte
 
@@ -57,6 +63,12 @@ func (r *ICMPReceiver) readLoop() {
 			C.uintptr_t(len(buf)),
 			(*C.uint8_t)(unsafe.Pointer(&srcIPBuf[0])),
 		)
+
+		select {
+		case <-r.doneCh:
+			return
+		default:
+		}
 
 		if n < 0 {
 			if r.closed.Load() {
@@ -78,12 +90,18 @@ func (r *ICMPReceiver) readLoop() {
 
 		select {
 		case r.pktCh <- pkt:
+		case <-r.doneCh:
+			return
 		default:
 			select {
 			case <-r.pktCh:
 			default:
 			}
-			r.pktCh <- pkt
+			select {
+			case r.pktCh <- pkt:
+			case <-r.doneCh:
+				return
+			}
 		}
 	}
 }
@@ -101,7 +119,7 @@ func (r *ICMPReceiver) Close() error {
 		return nil
 	}
 	close(r.doneCh)
+	r.wg.Wait()
 	C.spoof_icmp_receiver_close(r.handle)
-	close(r.pktCh)
 	return nil
 }

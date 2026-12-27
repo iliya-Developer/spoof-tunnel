@@ -4,6 +4,7 @@ package transport
 import "C"
 import (
 	"net"
+	"sync"
 	"sync/atomic"
 	"unsafe"
 )
@@ -23,6 +24,7 @@ type TCPReceiver struct {
 
 	pktCh  chan receivedPacket
 	doneCh chan struct{}
+	wg     sync.WaitGroup
 }
 
 // NewTCPReceiver creates a raw socket listener backed by Rust.
@@ -49,12 +51,16 @@ func NewTCPReceiver(cfg ReceiverConfig) (*TCPReceiver, error) {
 		pktCh:  make(chan receivedPacket, 4096),
 		doneCh: make(chan struct{}),
 	}
+	r.wg.Add(1)
 	go r.readLoop()
 	return r, nil
 }
 
 // readLoop calls Rust's blocking recv in a loop, delivering packets to pktCh.
 func (r *TCPReceiver) readLoop() {
+	defer r.wg.Done()
+	defer close(r.pktCh)
+
 	buf := make([]byte, 65536)
 	var srcIPBuf [4]byte
 	var srcPort C.uint16_t
@@ -73,6 +79,12 @@ func (r *TCPReceiver) readLoop() {
 			(*C.uint8_t)(unsafe.Pointer(&srcIPBuf[0])),
 			&srcPort,
 		)
+
+		select {
+		case <-r.doneCh:
+			return
+		default:
+		}
 
 		if n < 0 {
 			if r.closed.Load() {
@@ -95,12 +107,18 @@ func (r *TCPReceiver) readLoop() {
 
 		select {
 		case r.pktCh <- pkt:
+		case <-r.doneCh:
+			return
 		default:
 			select {
 			case <-r.pktCh:
 			default:
 			}
-			r.pktCh <- pkt
+			select {
+			case r.pktCh <- pkt:
+			case <-r.doneCh:
+				return
+			}
 		}
 	}
 }
@@ -120,7 +138,7 @@ func (r *TCPReceiver) Close() error {
 		return nil
 	}
 	close(r.doneCh)
+	r.wg.Wait()
 	C.spoof_tcp_receiver_close(r.handle)
-	close(r.pktCh)
 	return nil
 }

@@ -83,6 +83,10 @@ fn try_process(ctx: &XdpContext) -> Result<u32, ()> {
         return Ok(xdp_action::XDP_PASS);
     }
     let ip_base = data + ETH_HDR_LEN;
+    let ver_ihl = unsafe { *(ip_base as *const u8) };
+    if (ver_ihl & 0x0F) != 5 {
+        return Ok(xdp_action::XDP_PASS);
+    }
     let src_ip = unsafe { *((ip_base + 12) as *const u32) };
     let ip_proto = unsafe { *((ip_base + 9) as *const u8) };
 
@@ -118,6 +122,14 @@ fn try_process(ctx: &XdpContext) -> Result<u32, ()> {
     let (src_port, payload_offset): (u16, u32) = match ip_proto {
         PROTO_TCP => {
             if data + ETH_HDR_LEN + IP_HDR_LEN + TCP_HDR_LEN > data_end {
+                return Ok(xdp_action::XDP_PASS);
+            }
+            let tcp_flags = unsafe { *((transport_base + 13) as *const u8) };
+            if (tcp_flags & 0x02) == 0 {
+                return Ok(xdp_action::XDP_PASS);
+            }
+            let data_off = ((unsafe { *((transport_base + 12) as *const u8) } >> 4) as usize) * 4;
+            if data_off != TCP_HDR_LEN {
                 return Ok(xdp_action::XDP_PASS);
             }
             let dst_port = u16::from_be(unsafe { *((transport_base + 2) as *const u16) });

@@ -8,7 +8,6 @@ crate-type = ["rlib"]
 
 [dependencies]
 aya = "0.13"
-aya-log = "0.2"
 libc = "0.2"
 log = "0.4"
 env_logger = "0.11"

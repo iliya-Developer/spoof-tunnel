@@ -53,6 +53,9 @@ func (s *ICMPSender) Send(payload []byte, dstIP net.IP, _ uint16) error {
 	if s.closed.Load() {
 		return ErrConnectionClosed
 	}
+	if len(payload) == 0 {
+		return nil
+	}
 	dst4 := dstIP.To4()
 	if dst4 == nil {
 		return fmt.Errorf("ICMPSender only supports IPv4")

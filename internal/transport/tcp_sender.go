@@ -68,6 +68,9 @@ func (t *TCPSender) Send(payload []byte, dstIP net.IP, dstPort uint16) error {
 	if t.closed.Load() {
 		return ErrConnectionClosed
 	}
+	if len(payload) == 0 {
+		return nil
+	}
 
 	dst4 := dstIP.To4()
 	if dst4 == nil {

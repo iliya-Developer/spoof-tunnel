@@ -6,6 +6,7 @@ import "C"
 import (
 	"fmt"
 	"net"
+	"sync"
 	"sync/atomic"
 	"unsafe"
 )
@@ -21,6 +22,7 @@ type XDPReceiver struct {
 
 	pktCh  chan receivedPacket
 	doneCh chan struct{}
+	wg     sync.WaitGroup
 }
 
 // XDPAvailable checks if XDP/eBPF is supported on this kernel.
@@ -60,12 +62,16 @@ func NewXDPReceiver(iface string, peerSpoofIP net.IP, listenPort uint16, protoco
 		pktCh:  make(chan receivedPacket, 4096),
 		doneCh: make(chan struct{}),
 	}
+	r.wg.Add(1)
 	go r.readLoop()
 	return r, nil
 }
 
 // readLoop calls the Rust XDP recv in a loop, delivering packets to pktCh.
 func (r *XDPReceiver) readLoop() {
+	defer r.wg.Done()
+	defer close(r.pktCh)
+
 	buf := make([]byte, 65536)
 	var srcIPBuf [4]byte
 	var srcPort C.uint16_t
@@ -84,6 +90,12 @@ func (r *XDPReceiver) readLoop() {
 			(*C.uint8_t)(unsafe.Pointer(&srcIPBuf[0])),
 			&srcPort,
 		)
+
+		select {
+		case <-r.doneCh:
+			return
+		default:
+		}
 
 		if n < 0 {
 			if r.closed.Load() {
@@ -106,13 +118,19 @@ func (r *XDPReceiver) readLoop() {
 
 		select {
 		case r.pktCh <- pkt:
+		case <-r.doneCh:
+			return
 		default:
 			// Drop oldest if channel full
 			select {
 			case <-r.pktCh:
 			default:
 			}
-			r.pktCh <- pkt
+			select {
+			case r.pktCh <- pkt:
+			case <-r.doneCh:
+				return
+			}
 		}
 	}
 }
@@ -132,7 +150,7 @@ func (r *XDPReceiver) Close() error {
 		return nil
 	}
 	close(r.doneCh)
+	r.wg.Wait()
 	C.spoof_xdp_receiver_close(r.handle)
-	close(r.pktCh)
 	return nil
 }

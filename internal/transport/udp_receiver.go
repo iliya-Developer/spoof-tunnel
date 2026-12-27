@@ -2,6 +2,7 @@ package transport
 
 import (
 	"net"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -14,6 +15,7 @@ type UDPReceiver struct {
 
 	pktCh  chan receivedPacket
 	doneCh chan struct{}
+	wg     sync.WaitGroup
 }
 
 // NewUDPReceiver creates a standard UDP receiver.
@@ -38,12 +40,16 @@ func NewUDPReceiver(cfg ReceiverConfig) (*UDPReceiver, error) {
 		pktCh:   make(chan receivedPacket, 4096),
 		doneCh:  make(chan struct{}),
 	}
+	r.wg.Add(1)
 	go r.readLoop()
 	return r, nil
 }
 
 // readLoop reads individual UDP datagrams.
 func (r *UDPReceiver) readLoop() {
+	defer r.wg.Done()
+	defer close(r.pktCh)
+
 	buf := make([]byte, 65536)
 	r.udpConn.SetReadDeadline(time.Now().Add(1 * time.Second))
 
@@ -81,12 +87,18 @@ func (r *UDPReceiver) readLoop() {
 		pkt := receivedPacket{data: data, srcIP: srcIP, srcPort: srcPort}
 		select {
 		case r.pktCh <- pkt:
+		case <-r.doneCh:
+			return
 		default:
 			select {
 			case <-r.pktCh:
 			default:
 			}
-			r.pktCh <- pkt
+			select {
+			case r.pktCh <- pkt:
+			case <-r.doneCh:
+				return
+			}
 		}
 	}
 }
@@ -107,6 +119,6 @@ func (r *UDPReceiver) Close() error {
 	}
 	close(r.doneCh)
 	err := r.udpConn.Close()
-	close(r.pktCh)
+	r.wg.Wait()
 	return err
 }

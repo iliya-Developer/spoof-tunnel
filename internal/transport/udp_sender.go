@@ -67,6 +67,9 @@ func (s *UDPSender) Send(payload []byte, dstIP net.IP, dstPort uint16) error {
 	if s.closed.Load() {
 		return ErrConnectionClosed
 	}
+	if len(payload) == 0 {
+		return nil
+	}
 
 	dst4 := dstIP.To4()
 	if dst4 == nil {

@@ -35,11 +35,21 @@ struct PktMeta {
 /// Internal state for one XDP receiver instance.
 struct XdpReceiver {
     ring: RingBuf<aya::maps::MapData>,
+    epfd: i32,
     closed: AtomicBool,
     interface: String,
     // Keep bpf alive so the XDP program stays attached.
     // It's not directly used after setup, but dropping it detaches the program.
     _bpf: aya::Ebpf,
+}
+
+impl Drop for XdpReceiver {
+    fn drop(&mut self) {
+        if self.epfd >= 0 {
+            unsafe { libc::close(self.epfd) };
+            self.epfd = -1;
+        }
+    }
 }
 
 // We manage thread safety ourselves
@@ -167,8 +177,18 @@ pub unsafe extern "C" fn spoof_xdp_receiver_new(
             }
         };
 
+    let epfd = libc::epoll_create1(0);
+    if epfd >= 0 {
+        let mut ev = libc::epoll_event {
+            events: libc::EPOLLIN as u32,
+            u64: 0,
+        };
+        libc::epoll_ctl(epfd, libc::EPOLL_CTL_ADD, ring.as_raw_fd(), &mut ev);
+    }
+
     let receiver = Box::new(XdpReceiver {
         ring,
+        epfd,
         closed: AtomicBool::new(false),
         interface: iface.clone(),
         _bpf: bpf,
@@ -196,7 +216,6 @@ pub unsafe extern "C" fn spoof_xdp_receiver_recv(
     }
 
     let receiver = &mut *(handle as *mut XdpReceiver);
-    let ring_raw_fd = receiver.ring.as_raw_fd();
 
     loop {
         if receiver.closed.load(Ordering::Relaxed) {
@@ -238,22 +257,14 @@ pub unsafe extern "C" fn spoof_xdp_receiver_recv(
             return payload_len as i32;
         }
 
-        // No data — use epoll to wait efficiently (100ms timeout)
-        let epfd = libc::epoll_create1(0);
-        if epfd < 0 {
+        // No data — wait on persistent epoll fd (100ms timeout)
+        if receiver.epfd < 0 {
             std::thread::sleep(std::time::Duration::from_micros(100));
             continue;
         }
 
-        let mut ev = libc::epoll_event {
-            events: libc::EPOLLIN as u32,
-            u64: 0,
-        };
-        libc::epoll_ctl(epfd, libc::EPOLL_CTL_ADD, ring_raw_fd, &mut ev);
-
         let mut events = [libc::epoll_event { events: 0, u64: 0 }; 1];
-        libc::epoll_wait(epfd, events.as_mut_ptr(), 1, 100);
-        libc::close(epfd);
+        libc::epoll_wait(receiver.epfd, events.as_mut_ptr(), 1, 100);
     }
 }
 

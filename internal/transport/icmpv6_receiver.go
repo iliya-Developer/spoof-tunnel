@@ -4,6 +4,7 @@ package transport
 import "C"
 import (
 	"net"
+	"sync"
 	"sync/atomic"
 	"unsafe"
 )
@@ -14,6 +15,7 @@ type ICMPv6Receiver struct {
 	closed atomic.Bool
 	pktCh  chan receivedPacket
 	doneCh chan struct{}
+	wg     sync.WaitGroup
 }
 
 func NewICMPv6Receiver(cfg ReceiverConfig) (*ICMPv6Receiver, error) {
@@ -35,11 +37,15 @@ func NewICMPv6Receiver(cfg ReceiverConfig) (*ICMPv6Receiver, error) {
 		pktCh:  make(chan receivedPacket, 256),
 		doneCh: make(chan struct{}),
 	}
+	r.wg.Add(1)
 	go r.readLoop()
 	return r, nil
 }
 
 func (r *ICMPv6Receiver) readLoop() {
+	defer r.wg.Done()
+	defer close(r.pktCh)
+
 	buf := make([]byte, 65536)
 	var srcIPBuf [4]byte
 
@@ -56,6 +62,12 @@ func (r *ICMPv6Receiver) readLoop() {
 			C.uintptr_t(len(buf)),
 			(*C.uint8_t)(unsafe.Pointer(&srcIPBuf[0])),
 		)
+
+		select {
+		case <-r.doneCh:
+			return
+		default:
+		}
 
 		if n < 0 {
 			if r.closed.Load() {
@@ -77,12 +89,18 @@ func (r *ICMPv6Receiver) readLoop() {
 
 		select {
 		case r.pktCh <- pkt:
+		case <-r.doneCh:
+			return
 		default:
 			select {
 			case <-r.pktCh:
 			default:
 			}
-			r.pktCh <- pkt
+			select {
+			case r.pktCh <- pkt:
+			case <-r.doneCh:
+				return
+			}
 		}
 	}
 }
@@ -100,7 +118,7 @@ func (r *ICMPv6Receiver) Close() error {
 		return nil
 	}
 	close(r.doneCh)
+	r.wg.Wait()
 	C.spoof_icmpv6_receiver_close(r.handle)
-	close(r.pktCh)
 	return nil
 }
