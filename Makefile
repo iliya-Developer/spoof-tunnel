@@ -28,7 +28,7 @@ core: rust xdp-loader
 panel: frontend backend
 
 frontend:
-	cd panel/frontend && npm ci --silent && npx next build
+	cd panel/frontend && npm ci --silent && npx tsc --noEmit && npx next build
 	rm -rf panel/backend/cmd/panel/web
 	cp -r panel/frontend/out panel/backend/cmd/panel/web
 
@@ -45,8 +45,8 @@ dev-backend:
 # ── Test ──
 test: rust xdp-ebpf
 	cd rust && cargo test
-	CGO_ENABLED=1 go test ./internal/...
-	cd panel/backend && go vet ./...
+	CGO_ENABLED=1 go test -race ./internal/...
+	cd panel/backend && go vet ./... && go test -race ./...
 
 # ── Clean ──
 clean:

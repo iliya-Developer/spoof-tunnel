@@ -9,8 +9,8 @@ permissions:
   contents: write
 
 env:
-  GO_VERSION: '1.23'
-  NODE_VERSION: '20'
+  GO_VERSION: '1.26.x'
+  NODE_VERSION: '22'
 
 jobs:
   # ─── Stage 1: Build Next.js frontend ───
@@ -29,6 +29,7 @@ jobs:
         working-directory: panel/frontend
         run: |
           npm ci
+          npx tsc --noEmit
           npm run build
 
       - name: Verify output
@@ -43,18 +44,93 @@ jobs:
           path: panel/frontend/out/
           retention-days: 1
 
-  # ─── Stage 2: Build spoof-tunnel binary ───
+  # ─── Stage 2: Build eBPF program ───
+  build-ebpf:
+    name: Build XDP eBPF
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install nightly Rust + BPF target
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rust-src
+
+      - name: Cache eBPF build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust/xdp-ebpf
+
+      - name: Install bpf-linker
+        run: cargo install bpf-linker
+
+      - name: Build eBPF program
+        working-directory: rust/xdp-ebpf
+        run: |
+          cargo build \
+            --target bpfel-unknown-none \
+            -Z build-std=core \
+            --release
+
+      - name: Upload eBPF binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: xdp-ebpf
+          path: rust/xdp-ebpf/target/bpfel-unknown-none/release/xdp-ebpf
+          retention-days: 1
+
+  # ─── Stage 3: Build spoof-tunnel binary (CGO_ENABLED=1 + Rust FFI + XDP) ───
   build-tunnel:
     name: Build Tunnel (${{ matrix.goarch }})
+    needs: build-ebpf
     runs-on: ubuntu-22.04
     strategy:
       fail-fast: false
       matrix:
         include:
           - goarch: amd64
+            rust_target: x86_64-unknown-linux-gnu
+            cc: gcc
           - goarch: arm64
+            rust_target: aarch64-unknown-linux-gnu
+            cc: aarch64-linux-gnu-gcc
     steps:
       - uses: actions/checkout@v4
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - name: Install cross-compilation tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libelf-dev
+          if [ "${{ matrix.goarch }}" = "arm64" ]; then
+            sudo apt-get install -y gcc-aarch64-linux-gnu
+          fi
+
+      - name: Download eBPF binary
+        uses: actions/download-artifact@v4
+        with:
+          name: xdp-ebpf
+          path: rust/xdp-ebpf/target/bpfel-unknown-none/release/
+
+      - name: Build Rust library
+        working-directory: rust
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+        run: cargo build --release --target ${{ matrix.rust_target }}
+
+      - name: Copy Rust library to expected path
+        run: |
+          mkdir -p rust/target/release
+          cp rust/target/${{ matrix.rust_target }}/release/libspoof_transport.a rust/target/release/
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -63,9 +139,10 @@ jobs:
 
       - name: Build spoof binary
         env:
-          CGO_ENABLED: 0
+          CGO_ENABLED: 1
           GOOS: linux
           GOARCH: ${{ matrix.goarch }}
+          CC: ${{ matrix.cc }}
         run: |
           go build -ldflags="-s -w" -o spoof-linux-${{ matrix.goarch }} ./cmd/spoof/
 
@@ -76,7 +153,7 @@ jobs:
           path: spoof-linux-${{ matrix.goarch }}
           retention-days: 1
 
-  # ─── Stage 3: Build panel (pure Go, CGO_ENABLED=0, static) ───
+  # ─── Stage 4: Build panel (pure Go, CGO_ENABLED=0, static) ───
   build-panel:
     name: Build Panel (${{ matrix.goarch }})
     needs: build-frontend
@@ -123,7 +200,7 @@ jobs:
           path: spoof-panel-linux-${{ matrix.goarch }}
           retention-days: 1
 
-  # ─── Stage 4: Smoke test ───
+  # ─── Stage 5: Smoke test ───
   test:
     name: Smoke Test
     needs: build-panel
@@ -134,40 +211,39 @@ jobs:
         with:
           name: panel-amd64
 
-      - name: Run setup test
+      - name: Run setup & server smoke test
         run: |
           chmod +x spoof-panel-linux-amd64
-          SPOOF_DATA_DIR=/tmp/test-panel ./spoof-panel-linux-amd64 \
+          SETUP_OUT=$(SPOOF_DATA_DIR=/tmp/test-panel ./spoof-panel-linux-amd64 \
             -setup-user ci-test \
             -setup-pass ci-pass-123 \
-            -setup-port 19999
+            -setup-port 19999)
+          echo "$SETUP_OUT"
+          WP=$(echo "$SETUP_OUT" | sed -n 's/.*Web Path:[[:space:]]*\(\/[^[:space:]║]*\).*/\1/p' | head -1)
+          [ -n "$WP" ] || exit 1
+          BASE="http://localhost:19999${WP}"
 
-      - name: Run server test
-        run: |
           SPOOF_DATA_DIR=/tmp/test-panel ./spoof-panel-linux-amd64 -port 19999 &
+          PANEL_PID=$!
           sleep 3
 
-          # Test auth
-          curl -sf http://localhost:19999/api/auth/check
+          curl -sf "${BASE}/api/auth/check"
 
-          # Test login
-          TOKEN=$(curl -sf -X POST http://localhost:19999/api/auth/login \
+          TOKEN=$(curl -sf -X POST "${BASE}/api/auth/login" \
             -H "Content-Type: application/json" \
             -d '{"username":"ci-test","password":"ci-pass-123"}' | \
             grep -o '"token":"[^"]*"' | cut -d'"' -f4)
           [ -n "$TOKEN" ]
 
-          # Test dashboard
-          curl -sf http://localhost:19999/api/dashboard \
-            -H "Authorization: Bearer $TOKEN" | grep -q "tunnel_status"
+          curl -sf "${BASE}/api/dashboard" \
+            -H "Authorization: Bearer $TOKEN" | grep -q "running_count"
 
-          # Test frontend
-          curl -sf http://localhost:19999/ | grep -q "Spoof Panel"
+          curl -sf "${BASE}/" | grep -q "Spoof Tunnel"
 
           echo "✓ All smoke tests passed"
-          kill %1
+          kill $PANEL_PID 2>/dev/null || true
 
-  # ─── Stage 5: Create GitHub Release ───
+  # ─── Stage 6: Create GitHub Release ───
   release:
     name: Create Release
     needs: [build-panel, build-tunnel, test]

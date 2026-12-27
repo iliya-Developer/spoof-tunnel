@@ -10,8 +10,8 @@ permissions:
   contents: write
 
 env:
-  GO_VERSION: '1.23'
-  NODE_VERSION: '20'
+  GO_VERSION: '1.26.x'
+  NODE_VERSION: '22'
 
 jobs:
   # ─── Build eBPF program (nightly, bpf target, architecture-independent) ───
@@ -106,8 +106,9 @@ jobs:
 
       - name: Install cross-compilation tools
         run: |
+          sudo apt-get update
+          sudo apt-get install -y libelf-dev
           if [ "${{ matrix.goarch }}" = "arm64" ]; then
-            sudo apt-get update
             sudo apt-get install -y gcc-aarch64-linux-gnu
           fi
 
