@@ -7,15 +7,15 @@ export default function Home() {
     const base = getBasePath();
     const token = localStorage.getItem("token");
     if (token) {
-      window.location.href = base + "/dashboard";
+      window.location.href = base + "/dashboard/";
     } else {
       window.location.href = getLoginUrl();
     }
   }, []);
 
   return (
-    <div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100vh" }}>
-      <div className="status-dot starting" style={{ width: 20, height: 20 }} />
+    <div className="login-shell">
+      <div className="panel-meta">Loading...</div>
     </div>
   );
 }

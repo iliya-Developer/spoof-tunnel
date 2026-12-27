@@ -1,6 +1,7 @@
 "use client";
-import { useState, useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
+import { useUI } from "@/lib/i18n";
 
 type TesterResult = {
   ip: string;
@@ -21,13 +22,29 @@ type TesterState = {
   results: TesterResult[];
 };
 
+type InstanceItem = {
+  id: number;
+  name: string;
+  mode: string;
+};
+
 export default function TesterPage() {
+  const { t, toast } = useUI();
   const [tab, setTab] = useState<"receiver" | "sender">("receiver");
-  const [state, setState] = useState<TesterState>({ status: "idle", mode: "", progress: 0, total_ips: 0, passed_count: 0, recv_count: 0, results: [] });
+  const [state, setState] = useState<TesterState>({
+    status: "idle",
+    mode: "",
+    progress: 0,
+    total_ips: 0,
+    passed_count: 0,
+    recv_count: 0,
+    results: [],
+  });
+  const [instances, setInstances] = useState<InstanceItem[]>([]);
+  const [applyTargetId, setApplyTargetId] = useState<number>(0);
   const [inputType, setInputType] = useState<"text" | "file_path">("text");
   const [ipList, setIpList] = useState("");
   const [serverFilePath, setServerFilePath] = useState("");
-  const [copied, setCopied] = useState(false);
   const [protocol, setProtocol] = useState("icmp");
   const [dstIP, setDstIP] = useState("");
   const [dstPort, setDstPort] = useState(80);
@@ -37,10 +54,19 @@ export default function TesterPage() {
   const [concurrency, setConcurrency] = useState(100);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const pollRef = useRef<NodeJS.Timeout | null>(null);
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Poll status while running
+  useEffect(() => {
+    api.listInstances().then((list: InstanceItem[]) => {
+      setInstances(list || []);
+      if (list && list.length > 0) setApplyTargetId(list[0].id);
+    }).catch(() => {});
+    api.testerStatus().then((s) => {
+      if (s && s.status) setState({ ...s, results: s.results || [] });
+    }).catch(() => {});
+  }, []);
+
   useEffect(() => {
     if (state.status === "running") {
       pollRef.current = setInterval(async () => {
@@ -50,10 +76,12 @@ export default function TesterPage() {
           if (s.status !== "running" && pollRef.current) {
             clearInterval(pollRef.current);
           }
-        } catch { }
+        } catch {}
       }, 2000);
     }
-    return () => { if (pollRef.current) clearInterval(pollRef.current); };
+    return () => {
+      if (pollRef.current) clearInterval(pollRef.current);
+    };
   }, [state.status]);
 
   const handleStart = async () => {
@@ -70,7 +98,7 @@ export default function TesterPage() {
         file_path: inputType === "file_path" ? serverFilePath : "",
         dst_ip: dstIP,
         dst_port: dstPort,
-        timeout: timeout,
+        timeout,
         packet_count: packetCount,
         max_packet_loss: maxLoss,
         concurrency,
@@ -86,8 +114,8 @@ export default function TesterPage() {
   const handleStop = async () => {
     try {
       await api.testerStop();
-      setState(prev => ({ ...prev, status: "idle" }));
-    } catch { }
+      setState((prev) => ({ ...prev, status: "idle" }));
+    } catch {}
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -96,36 +124,26 @@ export default function TesterPage() {
     try {
       const result = await api.testerUpload(file);
       setIpList(result.content);
+      toast("IP list uploaded");
     } catch (err: any) {
       setError(err.message);
     }
     e.target.value = "";
   };
 
-  const copyToClipboard = (text: string) => {
-    if (navigator.clipboard && window.isSecureContext) {
-      navigator.clipboard.writeText(text);
-    } else {
-      const ta = document.createElement("textarea");
-      ta.value = text;
-      ta.style.position = "fixed";
-      ta.style.left = "-9999px";
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand("copy");
-      document.body.removeChild(ta);
-    }
-  };
+  const results = state.results || [];
+  const passedCount = state.passed_count || results.filter((r) => r.passed).length;
+  const totalIPs = state.total_ips || results.length;
+  const receivedCount = results.length;
 
   const handleCopyPassedIPs = () => {
-    const ips = results.filter(r => r.passed).map(r => r.ip).join("\n");
-    copyToClipboard(ips);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    const ips = results.filter((r) => r.passed).map((r) => r.ip).join("\n");
+    navigator.clipboard?.writeText(ips);
+    toast(t("copied"));
   };
 
   const handleDownloadPassedIPs = () => {
-    const ips = results.filter(r => r.passed).map(r => r.ip).join("\n") + "\n";
+    const ips = results.filter((r) => r.passed).map((r) => r.ip).join("\n") + "\n";
     const blob = new Blob([ips], { type: "text/plain" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -135,308 +153,222 @@ export default function TesterPage() {
     URL.revokeObjectURL(url);
   };
 
-  const results = state.results || [];
-  const passedCount = state.passed_count || results.filter(r => r.passed).length;
-  const totalIPs = state.total_ips || results.length;
-  const receivedCount = results.length;
-
-  const lossColor = (pct: number) => {
-    if (pct <= 10) return "var(--success)";
-    if (pct <= 30) return "var(--warning)";
-    return "var(--danger)";
+  const handleApplyToTunnel = async () => {
+    if (!applyTargetId) return;
+    try {
+      const res = await api.testerApply(applyTargetId);
+      toast(`Applied ${res.applied_count} passed IPs to tunnel`);
+    } catch (err: any) {
+      toast(err.message);
+    }
   };
 
   return (
     <div>
-      <h1 style={{ fontSize: 28, fontWeight: 700, marginBottom: 8 }}>🔬 Spoof Tester</h1>
-      <p style={{ color: "var(--text-secondary)", marginBottom: 24, fontSize: 14 }}>
-        Test which spoofed IPs can reach a destination. Run <strong>receiver</strong> on the remote server, then <strong>sender</strong> on the local side.
-      </p>
-
-      {/* Tab Selector */}
-      <div style={{ display: "flex", gap: 0, marginBottom: 24 }}>
-        {(["receiver", "sender"] as const).map(t => (
-          <button
-            key={t}
-            onClick={() => { setTab(t); setError(""); }}
-            style={{
-              padding: "10px 28px",
-              background: tab === t ? "var(--accent)" : "var(--bg-card)",
-              color: tab === t ? "white" : "var(--text-secondary)",
-              border: `1px solid ${tab === t ? "var(--accent)" : "var(--border)"}`,
-              borderRadius: t === "receiver" ? "8px 0 0 8px" : "0 8px 8px 0",
-              cursor: "pointer",
-              fontWeight: 600,
-              fontSize: 14,
-              transition: "all 0.2s",
-            }}
-          >
-            {t === "receiver" ? "📡 Receiver" : "📤 Sender"}
-          </button>
-        ))}
+      <div className="title-row">
+        <div className="title-left">
+          <h1>{t("tester_title")}</h1>
+          <p className="title-sub">{t("tester_sub")}</p>
+        </div>
       </div>
 
-      <div className="responsive-grid" style={{ gap: 24 }}>
-        {/* Left: Config */}
-        <div className="glass-card">
-          <h3 style={{ fontSize: 16, fontWeight: 600, marginBottom: 16 }}>
-            {tab === "receiver" ? "Receiver Config" : "Sender Config"}
-          </h3>
+      <div className="tabs" role="tablist">
+        <button type="button" className="tab-btn" role="tab" aria-selected={tab === "receiver"} onClick={() => { setTab("receiver"); setError(""); }}>
+          Receiver (Remote Server)
+        </button>
+        <button type="button" className="tab-btn" role="tab" aria-selected={tab === "sender"} onClick={() => { setTab("sender"); setError(""); }}>
+          Sender (Local Server)
+        </button>
+      </div>
 
-          {/* Protocol */}
-          <div style={{ marginBottom: 14 }}>
-            <label style={{ fontSize: 13, color: "var(--text-secondary)", display: "block", marginBottom: 4 }}>Protocol</label>
-            <select className="input" value={protocol} onChange={e => setProtocol(e.target.value)}>
-              <option value="icmp">ICMP</option>
-              <option value="tcp">TCP</option>
-            </select>
+      <div className="grid">
+        <div className="panel span-5" data-ui>
+          <div className="panel-head">
+            <h2>{tab === "receiver" ? "Receiver Config" : "Sender Config"}</h2>
           </div>
 
-          {/* Sender: Destination IP */}
-          {tab === "sender" && (
-            <>
-              <div style={{ marginBottom: 14 }}>
-                <label style={{ fontSize: 13, color: "var(--text-secondary)", display: "block", marginBottom: 4 }}>Destination IP (Receiver Server)</label>
-                <input className="input" value={dstIP} onChange={e => setDstIP(e.target.value)} placeholder="e.g. 1.2.3.4" />
+          <div className="login-form">
+            <div className="field">
+              <label>Protocol</label>
+              <select className="input" value={protocol} onChange={(e) => setProtocol(e.target.value)}>
+                <option value="icmp">ICMP</option>
+                <option value="tcp">TCP</option>
+              </select>
+            </div>
+
+            {tab === "sender" && (
+              <div className="form-grid">
+                <div className="field">
+                  <label>Destination IP (Receiver)</label>
+                  <input className="input" value={dstIP} onChange={(e) => setDstIP(e.target.value)} placeholder="1.2.3.4" />
+                </div>
+                <div className="field">
+                  <label>Concurrency</label>
+                  <input className="input" type="number" value={concurrency} onChange={(e) => setConcurrency(+e.target.value)} min={1} max={1000} />
+                </div>
               </div>
-              <div style={{ marginBottom: 14 }}>
-                <label style={{ fontSize: 13, color: "var(--text-secondary)", display: "block", marginBottom: 4 }}>Concurrency</label>
-                <input className="input" type="number" value={concurrency} onChange={e => setConcurrency(+e.target.value)} min={1} max={1000} />
+            )}
+
+            {protocol === "tcp" && (
+              <div className="field">
+                <label>{tab === "sender" ? "Destination Port" : "Filter Port (0 = all)"}</label>
+                <input className="input" type="number" value={dstPort} onChange={(e) => setDstPort(+e.target.value)} />
               </div>
-            </>
-          )}
+            )}
 
-          {/* Shared (TCP only): Port */}
-          {protocol === "tcp" && (
-            <div style={{ marginBottom: 14 }}>
-              <label style={{ fontSize: 13, color: "var(--text-secondary)", display: "block", marginBottom: 4 }}>
-                {tab === "sender" ? "Destination Port" : "Filter Port (0 = all)"}
-              </label>
-              <input className="input" type="number" value={dstPort} onChange={e => setDstPort(+e.target.value)} />
+            <div className="form-grid">
+              {tab === "receiver" && (
+                <div className="field">
+                  <label>Timeout (seconds)</label>
+                  <input className="input" type="number" value={timeout} onChange={(e) => setTimeout_(+e.target.value)} min={5} max={300} />
+                </div>
+              )}
+              <div className="field">
+                <label>Packets Per IP</label>
+                <input className="input" type="number" value={packetCount} onChange={(e) => setPacketCount(+e.target.value)} min={1} max={100} />
+              </div>
             </div>
-          )}
 
-          {/* Receiver: Timeout */}
-          {tab === "receiver" && (
-            <div style={{ marginBottom: 14 }}>
-              <label style={{ fontSize: 13, color: "var(--text-secondary)", display: "block", marginBottom: 4 }}>Timeout (seconds)</label>
-              <input className="input" type="number" value={timeout} onChange={e => setTimeout_(+e.target.value)} min={5} max={300} />
-            </div>
-          )}
+            {tab === "receiver" && (
+              <div className="field">
+                <label>Max Packet Loss: <strong className="num">{maxLoss}%</strong></label>
+                <input type="range" min={0} max={100} value={maxLoss} onChange={(e) => setMaxLoss(+e.target.value)} style={{ accentColor: "var(--accent)" }} />
+              </div>
+            )}
 
-          {/* Shared: Packet Count */}
-          <div style={{ marginBottom: 14 }}>
-            <label style={{ fontSize: 13, color: "var(--text-secondary)", display: "block", marginBottom: 4 }}>Packets Per IP</label>
-            <input className="input" type="number" value={packetCount} onChange={e => setPacketCount(+e.target.value)} min={1} max={100} />
-          </div>
-
-          {/* Receiver: Max Loss */}
-          {tab === "receiver" && (
-            <div style={{ marginBottom: 14 }}>
-              <label style={{ fontSize: 13, color: "var(--text-secondary)", display: "block", marginBottom: 4 }}>
-                Max Packet Loss: <strong style={{ color: "var(--text-primary)" }}>{maxLoss}%</strong>
-              </label>
-              <input type="range" min={0} max={100} value={maxLoss} onChange={e => setMaxLoss(+e.target.value)}
-                style={{ width: "100%", accentColor: "var(--accent)" }} />
-            </div>
-          )}
-
-          {/* Source Input Type */}
-          <div style={{ marginBottom: 14 }}>
-            <label style={{ fontSize: 13, color: "var(--text-secondary)", display: "block", marginBottom: 8 }}>IP List Source</label>
-            <div style={{ display: "flex", gap: 16 }}>
-              <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, cursor: "pointer" }}>
-                <input type="radio" checked={inputType === "text"} onChange={() => setInputType("text")} />
-                Manual Input / Upload
-              </label>
-              <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, cursor: "pointer" }}>
-                <input type="radio" checked={inputType === "file_path"} onChange={() => setInputType("file_path")} />
-                Server File Path
-              </label>
-            </div>
-          </div>
-
-          {/* Source Content */}
-          {inputType === "text" ? (
-            <div style={{ marginBottom: 14 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
-                <label style={{ fontSize: 13, color: "var(--text-secondary)" }}>
-                  Source IPs (one per line, CIDR, ranges)
+            <div className="field">
+              <label>IP List Source</label>
+              <div style={{ display: "flex", gap: 16, flexWrap: "wrap" }}>
+                <label style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
+                  <input type="radio" checked={inputType === "text"} onChange={() => setInputType("text")} />
+                  Manual / Upload
                 </label>
-                <button className="btn btn-ghost" style={{ padding: "4px 10px", fontSize: 12 }} onClick={() => fileInputRef.current?.click()}>
-                  📁 Upload File
-                </button>
-                <input type="file" ref={fileInputRef} onChange={handleFileUpload} style={{ display: "none" }} accept=".txt,.csv,.list" />
-              </div>
-              <textarea
-                className="input"
-                value={ipList}
-                onChange={e => setIpList(e.target.value)}
-                placeholder={"1.1.1.1\n10.0.0.0/8\n192.168.1.1-192.168.1.100"}
-                style={{ height: 120, fontFamily: "monospace", fontSize: 13, resize: "vertical" }}
-              />
-              <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 4 }}>
-                {ipList.trim() ? `${ipList.trim().split("\n").filter(l => l.trim()).length} lines` : "No IPs entered"}
+                <label style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
+                  <input type="radio" checked={inputType === "file_path"} onChange={() => setInputType("file_path")} />
+                  Server File Path
+                </label>
               </div>
             </div>
-          ) : (
-            <div style={{ marginBottom: 14 }}>
-              <label style={{ fontSize: 13, color: "var(--text-secondary)", display: "block", marginBottom: 4 }}>
-                Absolute path to IP list file on server (e.g. /opt/ips.txt)
-              </label>
-              <input
-                className="input"
-                value={serverFilePath}
-                onChange={e => setServerFilePath(e.target.value)}
-                placeholder="/path/to/your/ips.txt"
-              />
-            </div>
-          )}
 
-          {error && (
-            <div style={{ background: "#ef444420", border: "1px solid var(--danger)", borderRadius: 8, padding: "8px 12px", marginBottom: 14, color: "var(--danger)", fontSize: 13 }}>
-              {error}
-            </div>
-          )}
+            {inputType === "text" ? (
+              <div className="field">
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <label>Source IPs (IP, CIDR, range)</label>
+                  <button type="button" className="btn xs" onClick={() => fileInputRef.current?.click()}>Upload File</button>
+                  <input type="file" ref={fileInputRef} onChange={handleFileUpload} style={{ display: "none" }} accept=".txt,.csv,.list" />
+                </div>
+                <textarea
+                  className="input ltr"
+                  value={ipList}
+                  onChange={(e) => setIpList(e.target.value)}
+                  placeholder={"1.1.1.1\n10.0.0.0/24\n192.168.1.1-192.168.1.100"}
+                  style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: 12 }}
+                />
+              </div>
+            ) : (
+              <div className="field">
+                <label>Server File Path (under /etc/spoof-tunnel, /opt, /root, /tmp)</label>
+                <input className="input" value={serverFilePath} onChange={(e) => setServerFilePath(e.target.value)} placeholder="/etc/spoof-tunnel/ips.txt" />
+              </div>
+            )}
 
-          {/* Buttons */}
-          <div style={{ display: "flex", gap: 8 }}>
+            {error && <div className="login-error">{error}</div>}
+
             {state.status !== "running" ? (
-              <button className="btn btn-primary" onClick={handleStart} disabled={loading} style={{ flex: 1 }}>
-                {loading ? "Starting..." : `▶ Start ${tab === "receiver" ? "Receiver" : "Sender"}`}
+              <button type="button" className="btn primary" onClick={handleStart} disabled={loading}>
+                {loading ? "Starting..." : `Start ${tab === "receiver" ? "Receiver" : "Sender"}`}
               </button>
             ) : (
-              <button className="btn btn-danger" onClick={handleStop} style={{ flex: 1 }}>
-                ⏹ Stop
+              <button type="button" className="btn danger" onClick={handleStop}>
+                Stop Test
               </button>
             )}
           </div>
         </div>
 
-        {/* Right: Status + Results */}
-        <div className="glass-card">
-          <h3 style={{ fontSize: 16, fontWeight: 600, marginBottom: 16 }}>Status & Results</h3>
-
-          {/* Status */}
-          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 16 }}>
-            <div className={`status-dot ${state.status === "running" ? "running" : state.status === "done" ? "running" : "stopped"}`} />
-            <span style={{ fontSize: 14, fontWeight: 500, textTransform: "uppercase" }}>
-              {state.status} {state.mode ? `(${state.mode})` : ""}
+        <div className="panel span-7" data-ui>
+          <div className="panel-head">
+            <h2>Status & Results</h2>
+            <span className={`pill ${state.status === "running" ? "pos" : state.status === "done" ? "pos" : ""}`}>
+              {state.status.toUpperCase()} {state.mode ? `(${state.mode})` : ""}
             </span>
           </div>
 
-          {/* Progress */}
           {state.status === "running" && (
             <div style={{ marginBottom: 16 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
-                <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>Progress</span>
-                <span style={{ fontSize: 12, color: "var(--accent)" }}>{state.progress}%</span>
+              <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6, fontSize: 12 }}>
+                <span style={{ color: "var(--muted)" }}>Progress</span>
+                <span className="num">{state.progress}%</span>
               </div>
-              <div style={{ height: 6, background: "var(--bg-secondary)", borderRadius: 3, overflow: "hidden" }}>
-                <div style={{
-                  width: `${state.progress}%`,
-                  height: "100%",
-                  background: "linear-gradient(90deg, var(--accent), #8b5cf6)",
-                  borderRadius: 3,
-                  transition: "width 0.5s",
-                }} />
+              <div style={{ height: 6, background: "var(--raised)", borderRadius: 3, overflow: "hidden" }}>
+                <div style={{ width: `${state.progress}%`, height: "100%", background: "var(--accent)", transition: "width 0.4s" }} />
               </div>
             </div>
           )}
 
-          {/* Error */}
-          {state.error && (
-            <div style={{ background: "#ef444420", border: "1px solid var(--danger)", borderRadius: 8, padding: "8px 12px", marginBottom: 16, color: "var(--danger)", fontSize: 13 }}>
-              {state.error}
-            </div>
-          )}
+          {state.error && <div className="login-error" style={{ marginBottom: 16 }}>{state.error}</div>}
 
-          {/* Results Summary */}
-          {(results.length > 0 || state.recv_count > 0) && (
+          {(results.length > 0 || state.recv_count > 0) ? (
             <>
-              {/* Live indicator */}
-              {state.status === "running" && state.mode === "receiver" && (
-                <div style={{
-                  display: "flex", alignItems: "center", gap: 8, marginBottom: 12,
-                  padding: "8px 14px", borderRadius: 8,
-                  background: "#22c55e10", border: "1px solid #22c55e30",
-                }}>
-                  <span style={{
-                    display: "inline-block", width: 8, height: 8, borderRadius: "50%",
-                    background: "#22c55e", animation: "pulse 1.5s infinite",
-                  }} />
-                  <span style={{ fontSize: 13, fontWeight: 600, color: "var(--success)" }}>LIVE</span>
-                  <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>
-                    Receiving packets... {state.recv_count} IPs detected so far
-                  </span>
+              <div className="kpis" style={{ gridTemplateColumns: "repeat(3, minmax(0, 1fr))", marginBottom: 16 }}>
+                <div className="kpi">
+                  <div className="kpi-label">Total IPs</div>
+                  <div className="kpi-value num">{totalIPs}</div>
                 </div>
-              )}
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8, marginBottom: 16 }}>
-                <div style={{ background: "var(--bg-secondary)", borderRadius: 8, padding: "12px", textAlign: "center" }}>
-                  <div style={{ fontSize: 22, fontWeight: 700, color: "var(--text-primary)" }}>{totalIPs.toLocaleString()}</div>
-                  <div style={{ fontSize: 11, color: "var(--text-secondary)" }}>Total IPs</div>
+                <div className="kpi">
+                  <div className="kpi-label">Passed</div>
+                  <div className="kpi-value num" style={{ color: "var(--positive)" }}>{passedCount}</div>
                 </div>
-                <div style={{ background: "#22c55e15", borderRadius: 8, padding: "12px", textAlign: "center" }}>
-                  <div style={{ fontSize: 22, fontWeight: 700, color: "var(--success)" }}>{passedCount}</div>
-                  <div style={{ fontSize: 11, color: "var(--text-secondary)" }}>Passed</div>
-                </div>
-                <div style={{ background: "#3b82f615", borderRadius: 8, padding: "12px", textAlign: "center" }}>
-                  <div style={{ fontSize: 22, fontWeight: 700, color: "#3b82f6" }}>{receivedCount}</div>
-                  <div style={{ fontSize: 11, color: "var(--text-secondary)" }}>Received</div>
+                <div className="kpi">
+                  <div className="kpi-label">Received</div>
+                  <div className="kpi-value num">{receivedCount}</div>
                 </div>
               </div>
 
-              {/* Action buttons */}
-              <div style={{ display: "flex", gap: 8, marginBottom: 16, flexWrap: "wrap" }}>
-                <button
-                  className="btn btn-ghost"
-                  onClick={handleCopyPassedIPs}
-                  style={{
-                    fontSize: 12,
-                    transition: "all 0.3s",
-                    background: copied ? "var(--success)" : undefined,
-                    color: copied ? "white" : undefined,
-                    borderColor: copied ? "var(--success)" : undefined,
-                  }}
-                >
-                  {copied ? "✓ Copied!" : "📋 Copy Passed IPs"}
-                </button>
-                <button className="btn btn-ghost" onClick={handleDownloadPassedIPs} style={{ fontSize: 12 }}>
-                  📥 Download spoof-ips.txt
-                </button>
+              <div className="toolbar">
+                <div className="toolbar-group">
+                  <button type="button" className="btn sm" onClick={handleCopyPassedIPs}>Copy Passed IPs</button>
+                  <button type="button" className="btn sm" onClick={handleDownloadPassedIPs}>Download .txt</button>
+                </div>
+                {instances.length > 0 && passedCount > 0 && (
+                  <div className="toolbar-group">
+                    <select
+                      className="input"
+                      value={applyTargetId}
+                      onChange={(e) => setApplyTargetId(Number(e.target.value))}
+                      style={{ minHeight: 32, padding: "4px 8px", width: "auto" }}
+                    >
+                      {instances.map((inst) => (
+                        <option key={inst.id} value={inst.id}>{inst.name}</option>
+                      ))}
+                    </select>
+                    <button type="button" className="btn sm primary" onClick={handleApplyToTunnel}>
+                      Apply to Tunnel
+                    </button>
+                  </div>
+                )}
               </div>
 
-              {/* Results Table */}
-              <div style={{ maxHeight: 360, overflowY: "auto", border: "1px solid var(--border)", borderRadius: 8 }}>
-                <table className="table" style={{ fontSize: 13 }}>
+              <div className="table-wrap" style={{ maxHeight: 360, overflowY: "auto" }}>
+                <table>
                   <thead>
                     <tr>
                       <th>IP Address</th>
-                      <th>Received</th>
-                      <th>Loss</th>
-                      <th>Status</th>
+                      <th className="n">Received</th>
+                      <th className="n">Loss</th>
+                      <th className="n">Status</th>
                     </tr>
                   </thead>
                   <tbody>
                     {results.map((r, i) => (
                       <tr key={i}>
-                        <td style={{ fontFamily: "'JetBrains Mono', monospace" }}>{r.ip}</td>
-                        <td>{r.received}/{r.sent}</td>
-                        <td style={{ color: lossColor(r.loss_pct), fontWeight: 600 }}>
+                        <td className="num"><code>{r.ip}</code></td>
+                        <td className="n num">{r.received}/{r.sent}</td>
+                        <td className="n num" style={{ color: r.loss_pct <= 10 ? "var(--positive)" : r.loss_pct <= 30 ? "var(--warning)" : "var(--negative)" }}>
                           {r.loss_pct.toFixed(1)}%
                         </td>
-                        <td>
-                          <span style={{
-                            display: "inline-block",
-                            padding: "2px 8px",
-                            borderRadius: 4,
-                            fontSize: 11,
-                            fontWeight: 600,
-                            background: r.passed ? "#22c55e20" : "#ef444420",
-                            color: r.passed ? "var(--success)" : "var(--danger)",
-                          }}>
-                            {r.passed ? "PASS" : "FAIL"}
-                          </span>
+                        <td className="n">
+                          <span className={`pill ${r.passed ? "pos" : "neg"}`}>{r.passed ? "PASS" : "FAIL"}</span>
                         </td>
                       </tr>
                     ))}
@@ -444,15 +376,12 @@ export default function TesterPage() {
                 </table>
               </div>
             </>
-          )}
-
-          {results.length === 0 && state.status === "idle" && (
-            <div style={{ textAlign: "center", padding: 48, color: "var(--text-secondary)" }}>
-              <div style={{ fontSize: 48, marginBottom: 12 }}>🔬</div>
-              <p>Start a test to see results here.</p>
-              <p style={{ fontSize: 12, marginTop: 8 }}>
-                Run <strong>receiver</strong> on remote, then <strong>sender</strong> on local.
-              </p>
+          ) : (
+            <div className="empty">
+              <div>
+                <p>Start a test to inspect spoofable source IPs.</p>
+                <p className="panel-meta" style={{ marginTop: 6 }}>Run Receiver on the remote server first, then Sender on the local server.</p>
+              </div>
             </div>
           )}
         </div>

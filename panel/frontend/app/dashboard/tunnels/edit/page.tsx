@@ -1,109 +1,179 @@
 "use client";
-import { useEffect, useState, Suspense } from "react";
-import { useSearchParams, useRouter } from "next/navigation";
+import { Suspense, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import Link from "next/link";
 import { api } from "@/lib/api";
 import { getBasePath } from "@/lib/basepath";
+import { formatBytes, formatRate, formatUptime, useUI } from "@/lib/i18n";
 
-const TRANSPORT_OPTIONS = [
-  { value: "tcp", label: "TCP (SYN)" },
-  { value: "udp", label: "UDP" },
-  { value: "icmp", label: "ICMP" },
-  { value: "icmpv6", label: "ICMPv6" },
-];
+interface TunnelConfig {
+  id: number;
+  name: string;
+  enabled: boolean;
+  mode: string;
+  send_transport: string;
+  recv_transport: string;
+  listen_addr: string;
+  remote_addr: string;
+  remote_port: number;
+  recv_port: number;
+  listen_port: number;
+  forward_addr: string;
+  client_ip: string;
+  client_port: number;
+  spoof_ip: string;
+  spoof_port: number;
+  peer_spoof_ip: string;
+  spoof_ip_list: string;
+  xdp_interface: string;
+  psk: string;
+  status: string;
+  uptime: number;
+  status_error?: string;
+  stats?: {
+    up_bytes: number;
+    down_bytes: number;
+    up_bps: number;
+    down_bps: number;
+    auth_drops: number;
+  };
+}
 
-function EditContent() {
+interface NetIface {
+  name: string;
+  addrs: string[];
+  up: boolean;
+}
+
+function EditTunnelContent() {
+  const { t, toast } = useUI();
   const searchParams = useSearchParams();
-  const router = useRouter();
   const id = Number(searchParams.get("id"));
   const basePath = getBasePath();
 
-  const [config, setConfig] = useState<any>(null);
-  const [status, setStatus] = useState("stopped");
-  const [uptime, setUptime] = useState(0);
-  const [statusError, setStatusError] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState(false);
+  const [cfg, setCfg] = useState<TunnelConfig | null>(null);
+  const [ifaces, setIfaces] = useState<NetIface[]>([]);
+  const [xdpSupported, setXdpSupported] = useState(false);
   const [spoofIPs, setSpoofIPs] = useState("");
-  const [spoofCount, setSpoofCount] = useState(0);
-  const [savingIPs, setSavingIPs] = useState(false);
-  const [activeTab, setActiveTab] = useState<"config" | "spoofips" | "logs">("config");
+  const [peerConfig, setPeerConfig] = useState<any>(null);
+  const [tab, setTab] = useState<"config" | "ips" | "peer" | "logs">("config");
+  const [saving, setSaving] = useState(false);
   const [logs, setLogs] = useState<string[]>([]);
+  const [wsConnected, setWsConnected] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [autoScroll, setAutoScroll] = useState(true);
+  const pausedRef = useRef(false);
+  const logEndRef = useRef<HTMLDivElement>(null);
 
-  const fetchConfig = async () => {
+  useEffect(() => {
+    pausedRef.current = paused;
+  }, [paused]);
+
+  const loadData = async () => {
     if (!id) return;
     try {
-      const data = await api.getInstance(id);
-      setConfig(data.instance);
-      setStatus(data.status);
-      setUptime(data.uptime);
-      setStatusError(data.error || "");
-    } catch {
-      router.push(basePath + "/dashboard/tunnels");
+      const [instRes, ips, sysIf] = await Promise.all([
+        api.getInstance(id),
+        api.getInstanceSpoofIPs(id),
+        api.systemInterfaces().catch(() => ({ interfaces: [], xdp_supported: false })),
+      ]);
+      const instObj = instRes.instance || instRes;
+      setCfg({
+        ...instObj,
+        status: instRes.status || "stopped",
+        uptime: instRes.uptime || 0,
+        status_error: instRes.error || "",
+        stats: instRes.stats,
+      });
+      setSpoofIPs(ips.content || "");
+      setIfaces(sysIf.interfaces || []);
+      setXdpSupported(Boolean(sysIf.xdp_supported));
+    } catch (err: any) {
+      toast(err.message);
     }
   };
 
-  const fetchStatus = async () => {
-    if (!id) return;
-    try {
-      const data = await api.getInstance(id);
-      setStatus(data.status);
-      setUptime(data.uptime);
-      setStatusError(data.error || "");
-    } catch { }
-  };
-
-  const fetchSpoofIPs = async () => {
-    if (!id) return;
-    try {
-      const data = await api.getInstanceSpoofIPs(id);
-      setSpoofIPs(data.content);
-      setSpoofCount(data.count);
-    } catch { }
-  };
+  useEffect(() => {
+    loadData();
+  }, [id]);
 
   useEffect(() => {
-    fetchConfig();
-    fetchSpoofIPs();
-    const interval = setInterval(fetchStatus, 3000);
+    if (!id) return;
+    const interval = setInterval(async () => {
+      try {
+        const st = await api.instanceStats(id);
+        setCfg((prev) => (prev ? { ...prev, status: st.status, uptime: st.uptime, status_error: st.error, stats: st.stats } : prev));
+      } catch {}
+    }, 3000);
     return () => clearInterval(interval);
   }, [id]);
 
-  // WebSocket logs
   useEffect(() => {
-    if (activeTab !== "logs" || !id) return;
-    const wsProtocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const token = localStorage.getItem("token");
-    const ws = new WebSocket(`${wsProtocol}//${window.location.host}${basePath}/api/instances/${id}/logs?token=${token}`);
-    ws.onmessage = (e) => {
-      setLogs(prev => [...prev.slice(-499), e.data]);
-    };
-    return () => ws.close();
-  }, [id, activeTab]);
+    if (tab === "peer" && id) {
+      api.instancePeerConfig(id).then((res) => setPeerConfig(res.peer_config || res)).catch(() => {});
+    }
+  }, [tab, id]);
 
-  const handleSave = async () => {
+  useEffect(() => {
+    if (tab !== "logs" || !id) return;
+    const token = localStorage.getItem("token") || "";
+    const wsProto = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const wsUrl = `${wsProto}//${window.location.host}${basePath}/api/instances/${id}/logs?token=${encodeURIComponent(token)}`;
+    let closed = false;
+    let ws: WebSocket | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const connect = () => {
+      if (closed) return;
+      ws = new WebSocket(wsUrl);
+      ws.onopen = () => setWsConnected(true);
+      ws.onclose = () => {
+        setWsConnected(false);
+        if (!closed) retryTimer = setTimeout(connect, 3000);
+      };
+      ws.onmessage = (e) => {
+        if (pausedRef.current) return;
+        setLogs((prev) => [...prev.slice(-499), String(e.data)]);
+      };
+    };
+    connect();
+    return () => {
+      closed = true;
+      if (retryTimer) clearTimeout(retryTimer);
+      ws?.close();
+    };
+  }, [tab, id, basePath]);
+
+  useEffect(() => {
+    if (autoScroll) logEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [logs, autoScroll]);
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cfg) return;
     setSaving(true);
     try {
-      await api.updateInstance(id, config);
-      setSaved(true);
-      setTimeout(() => setSaved(false), 2000);
+      await api.updateInstance(id, cfg);
+      toast("Configuration saved");
+      if (tab === "peer") {
+        api.instancePeerConfig(id).then((res) => setPeerConfig(res.peer_config || res)).catch(() => {});
+      }
     } catch (err: any) {
-      alert(err.message);
+      toast(err.message);
     } finally {
       setSaving(false);
     }
   };
 
-  const handleSaveSpoofIPs = async () => {
-    setSavingIPs(true);
+  const handleSaveIPs = async () => {
+    setSaving(true);
     try {
-      const result = await api.setInstanceSpoofIPs(id, spoofIPs);
-      setSpoofCount(result.count);
-      setSaved(true);
-      setTimeout(() => setSaved(false), 2000);
+      await api.setInstanceSpoofIPs(id, spoofIPs);
+      toast("Spoof IP list saved");
     } catch (err: any) {
-      alert(err.message);
+      toast(err.message);
     } finally {
-      setSavingIPs(false);
+      setSaving(false);
     }
   };
 
@@ -112,298 +182,321 @@ function EditContent() {
       if (action === "start") await api.instanceStart(id);
       else if (action === "stop") await api.instanceStop(id);
       else await api.instanceRestart(id);
-      setTimeout(fetchStatus, 800);
+      toast(`Tunnel ${action}ed`);
+      setTimeout(loadData, 600);
     } catch (err: any) {
-      alert(err.message);
+      toast(err.message);
     }
   };
 
-  const update = (key: string, value: any) => setConfig({ ...config, [key]: value });
-
-  const handleAutoStart = async (enabled: boolean) => {
-    try {
-      await api.instanceAutoStart(id, enabled);
-      setConfig({ ...config, enabled });
-    } catch (err: any) {
-      alert(err.message);
-    }
+  const generatePSK = () => {
+    if (!cfg) return;
+    const bytes = new Uint8Array(24);
+    crypto.getRandomValues(bytes);
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    setCfg({ ...cfg, psk: hex });
   };
 
-  if (!config) return <div style={{ color: "var(--text-secondary)" }}>Loading...</div>;
+  const copyPeerConfig = () => {
+    if (!peerConfig) return;
+    const text = JSON.stringify(peerConfig, null, 2);
+    navigator.clipboard?.writeText(text);
+    toast(t("copied"));
+  };
 
-  const isLocal = config.mode === "local";
+  const downloadPeerConfig = () => {
+    if (!peerConfig) return;
+    const blob = new Blob([JSON.stringify(peerConfig, null, 2) + "\n"], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${cfg?.name || "tunnel"}-peer-config.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  if (!id) {
+    return (
+      <div className="panel">
+        <div className="empty">
+          <div style={{ display: "grid", gap: 10, justifyItems: "center" }}>
+            <span>No tunnel ID specified.</span>
+            <Link href={`${basePath}/dashboard/tunnels/`} className="btn primary sm">Back to Tunnels</Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!cfg) {
+    return <div className="panel"><div className="panel-meta">Loading tunnel configuration...</div></div>;
+  }
+
+  const ipCount = spoofIPs.split("\n").filter((l) => l.trim() && !l.trim().startsWith("#")).length;
 
   return (
     <div>
-      {/* Header */}
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 24 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-          <button className="btn btn-ghost" onClick={() => router.push(basePath + "/dashboard/tunnels")} style={{ padding: "6px 12px" }}>←</button>
-          <div className={`status-dot ${status}`} />
-          <h1 style={{ fontSize: 24, fontWeight: 700 }}>{config.name}</h1>
-          <span style={{
-            padding: "3px 10px", borderRadius: 4, fontSize: 12, fontWeight: 600,
-            background: isLocal ? "#6366f120" : "#22c55e20",
-            color: isLocal ? "#818cf8" : "#22c55e",
-          }}>
-            {config.mode?.toUpperCase()}
-          </span>
+      <div className="title-row">
+        <div className="title-left">
+          <div className="title-head">
+            <Link href={`${basePath}/dashboard/tunnels/`} className="btn sm">Back</Link>
+            <h1>{cfg.name}</h1>
+            <span className="pill">{cfg.mode.toUpperCase()}</span>
+            <span className={`pill ${cfg.status === "running" ? "pos" : cfg.status === "error" ? "neg" : ""}`}>
+              {cfg.status}
+            </span>
+          </div>
+          <p className="title-sub num">
+            {cfg.send_transport} / {cfg.recv_transport}
+            {cfg.xdp_interface ? ` · XDP ${cfg.xdp_interface}` : ""}
+            {cfg.status === "running" ? ` · Uptime ${formatUptime(cfg.uptime)} · Up ${formatBytes(cfg.stats?.up_bytes || 0)} (${formatRate(cfg.stats?.up_bps || 0)}) · Down ${formatBytes(cfg.stats?.down_bytes || 0)} (${formatRate(cfg.stats?.down_bps || 0)})` : ""}
+          </p>
         </div>
-        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-          {status !== "running" ? (
-            <button className="btn btn-success" onClick={() => handleAction("start")}>▶ Start</button>
+        <div className="title-actions">
+          {cfg.status !== "running" ? (
+            <button type="button" className="btn primary" onClick={() => handleAction("start")}>{t("start")}</button>
           ) : (
             <>
-              <button className="btn btn-danger" onClick={() => handleAction("stop")}>⏹ Stop</button>
-              <button className="btn btn-ghost" onClick={() => handleAction("restart")}>🔄 Restart</button>
+              <button type="button" className="btn danger" onClick={() => handleAction("stop")}>{t("stop")}</button>
+              <button type="button" className="btn" onClick={() => handleAction("restart")}>{t("restart")}</button>
             </>
           )}
         </div>
       </div>
 
-      {statusError && (
-        <div style={{ background: "#ef444420", border: "1px solid var(--danger)", borderRadius: 8, padding: "10px 14px", marginBottom: 16, color: "var(--danger)", fontSize: 13 }}>
-          {statusError}
-        </div>
-      )}
+      {cfg.status_error && <div className="login-error" style={{ marginBottom: 16 }}>{cfg.status_error}</div>}
 
-      {/* Tabs */}
-      <div style={{ display: "flex", gap: 0, marginBottom: 24 }}>
-        {(["config", "spoofips", "logs"] as const).map(t => (
-          <button
-            key={t}
-            onClick={() => setActiveTab(t)}
-            style={{
-              padding: "10px 24px",
-              background: activeTab === t ? "var(--accent)" : "var(--bg-card)",
-              color: activeTab === t ? "white" : "var(--text-secondary)",
-              border: `1px solid ${activeTab === t ? "var(--accent)" : "var(--border)"}`,
-              borderRadius: t === "config" ? "8px 0 0 8px" : t === "logs" ? "0 8px 8px 0" : "0",
-              cursor: "pointer", fontWeight: 600, fontSize: 13,
-            }}
-          >
-            {t === "config" ? "⚙️ Config" : t === "spoofips" ? "📋 Spoof IPs" : "📝 Logs"}
-          </button>
-        ))}
+      <div className="tabs" role="tablist">
+        <button type="button" className="tab-btn" role="tab" aria-selected={tab === "config"} onClick={() => setTab("config")}>
+          Configuration
+        </button>
+        <button type="button" className="tab-btn" role="tab" aria-selected={tab === "ips"} onClick={() => setTab("ips")}>
+          Spoof IPs ({ipCount})
+        </button>
+        <button type="button" className="tab-btn" role="tab" aria-selected={tab === "peer"} onClick={() => setTab("peer")}>
+          Peer Config
+        </button>
+        <button type="button" className="tab-btn" role="tab" aria-selected={tab === "logs"} onClick={() => setTab("logs")}>
+          Live Logs
+        </button>
       </div>
 
-      {/* Config Tab */}
-      {activeTab === "config" && (
-        <>
-          <div style={{ display: "flex", justifyContent: "flex-end", gap: 12, alignItems: "center", marginBottom: 20 }}>
-            {saved && <span style={{ color: "var(--success)", fontSize: 14 }}>✓ Saved!</span>}
-            <button className="btn btn-primary" onClick={handleSave} disabled={saving}>
-              {saving ? "Saving..." : "Save Config"}
-            </button>
-          </div>
-
-          <div className="responsive-grid" style={{ gap: 24 }}>
-            {/* General */}
-            <div className="glass-card">
-              <h2 style={{ fontSize: 16, fontWeight: 600, marginBottom: 20, color: "var(--accent)" }}>General</h2>
-              <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-                <div>
-                  <label style={{ display: "block", fontSize: 13, color: "var(--text-secondary)", marginBottom: 6 }}>Name</label>
-                  <input className="input" value={config.name || ""} onChange={e => update("name", e.target.value)} />
-                </div>
-                <div>
-                  <label style={{ display: "block", fontSize: 13, color: "var(--text-secondary)", marginBottom: 6 }}>Mode</label>
-                  <select className="input" value={config.mode} onChange={e => update("mode", e.target.value)}>
-                    <option value="local">Local (Client)</option>
-                    <option value="remote">Remote (Server)</option>
-                  </select>
-                </div>
-                <div>
-                  <label style={{ display: "inline-flex", alignItems: "center", gap: 8, cursor: "pointer", fontSize: 13, color: config.enabled ? "var(--success)" : "var(--text-secondary)", userSelect: "none" }}>
-                    <input
-                      type="checkbox"
-                      checked={config.enabled}
-                      onChange={e => handleAutoStart(e.target.checked)}
-                      style={{ width: 16, height: 16, accentColor: "var(--success)", cursor: "pointer" }}
-                    />
-                    <span style={{ fontWeight: 600, color: "var(--accent)" }}>AutoStart</span>
-                    <span style={{ fontSize: 11, color: "var(--text-secondary)", fontWeight: 400 }}>
-                      — Automatically start this tunnel when the panel restarts
-                    </span>
-                  </label>
-                </div>
+      {tab === "config" && (
+        <form onSubmit={handleSave} className="grid">
+          <div className="panel span-6" data-ui>
+            <div className="panel-head"><h2>General & Transport</h2></div>
+            <div className="form-grid">
+              <div className="field">
+                <label>Tunnel Name</label>
+                <input className="input" value={cfg.name} onChange={(e) => setCfg({ ...cfg, name: e.target.value })} required />
               </div>
-            </div>
-
-            {/* Transport */}
-            <div className="glass-card">
-              <h2 style={{ fontSize: 16, fontWeight: 600, marginBottom: 20, color: "var(--accent)" }}>Transport</h2>
-              <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-                <div>
-                  <label style={{ display: "block", fontSize: 13, color: "var(--text-secondary)", marginBottom: 6 }}>Send Transport</label>
-                  <select className="input" value={config.send_transport} onChange={e => update("send_transport", e.target.value)}>
-                    {TRANSPORT_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label style={{ display: "block", fontSize: 13, color: "var(--text-secondary)", marginBottom: 6 }}>Recv Transport</label>
-                  <select className="input" value={config.recv_transport} onChange={e => update("recv_transport", e.target.value)}>
-                    {TRANSPORT_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-                  </select>
-                </div>
-
-                {/* XDP Section */}
-                <div style={{ padding: "12px", background: "var(--bg-card-hover)", borderRadius: 8, border: "1px solid var(--border)" }}>
-                  <div style={{ marginBottom: 12 }}>
-                    <label style={{ display: "block", fontSize: 13, color: "var(--text-secondary)", marginBottom: 6 }}>
-                      eBPF / XDP Acceleration (Linux only)
-                    </label>
-                    <select
-                      className="input"
-                      value={config.xdp_interface ? "xdp" : "noxdp"}
-                      onChange={e => {
-                        if (e.target.value === "noxdp") update("xdp_interface", "");
-                        else update("xdp_interface", "eth0");
-                      }}
-                    >
-                      <option value="noxdp">Disabled (Standard Raw Sockets)</option>
-                      <option value="xdp">Enabled (Kernel-Bypass)</option>
-                    </select>
-                  </div>
-                  {config.xdp_interface !== undefined && config.xdp_interface !== "" && (
-                    <div>
-                      <label style={{ display: "block", fontSize: 13, color: "var(--text-secondary)", marginBottom: 6 }}>
-                        Network Interface (e.g. eth0, ens3)
-                      </label>
-                      <input
-                        className="input"
-                        value={config.xdp_interface}
-                        onChange={e => update("xdp_interface", e.target.value)}
-                        placeholder="eth0"
-                      />
-                      <p style={{ fontSize: 11, color: "var(--text-secondary)", marginTop: 6 }}>
-                        Drastically improves receive performance. Requires root and Linux kernel ≥ 5.8.
-                      </p>
-                    </div>
+              <div className="field">
+                <label>Mode</label>
+                <select className="input" value={cfg.mode} onChange={(e) => setCfg({ ...cfg, mode: e.target.value })}>
+                  <option value="local">Local (Client)</option>
+                  <option value="remote">Remote (Server)</option>
+                </select>
+              </div>
+              <div className="field">
+                <label>Send Transport</label>
+                <select className="input" value={cfg.send_transport} onChange={(e) => setCfg({ ...cfg, send_transport: e.target.value })}>
+                  <option value="tcp">TCP</option>
+                  <option value="udp">UDP</option>
+                  <option value="icmp">ICMP</option>
+                  <option value="icmpv6">ICMPv6</option>
+                </select>
+              </div>
+              <div className="field">
+                <label>Receive Transport</label>
+                <select className="input" value={cfg.recv_transport} onChange={(e) => setCfg({ ...cfg, recv_transport: e.target.value })}>
+                  <option value="udp">UDP</option>
+                  <option value="tcp">TCP</option>
+                  <option value="icmp">ICMP</option>
+                  <option value="icmpv6">ICMPv6</option>
+                </select>
+              </div>
+              <div className="field">
+                <label>XDP Interface ({xdpSupported ? "BTF Ready" : "Raw Fallback"})</label>
+                <select
+                  className="input"
+                  value={cfg.xdp_interface || ""}
+                  onChange={(e) => setCfg({ ...cfg, xdp_interface: e.target.value })}
+                >
+                  <option value="">Disabled (Standard Raw Socket)</option>
+                  {ifaces.map((iface) => (
+                    <option key={iface.name} value={iface.name}>
+                      {iface.name} {iface.addrs?.length ? `(${iface.addrs[0]})` : ""}
+                    </option>
+                  ))}
+                  {cfg.xdp_interface && !ifaces.some((i) => i.name === cfg.xdp_interface) && (
+                    <option value={cfg.xdp_interface}>{cfg.xdp_interface}</option>
                   )}
-                </div>
+                </select>
               </div>
-            </div>
-
-            {/* Local Mode */}
-            {isLocal && (
-              <div className="glass-card">
-                <h2 style={{ fontSize: 16, fontWeight: 600, marginBottom: 20, color: "var(--accent)" }}>Local Mode</h2>
-                <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-                  <div>
-                    <label style={{ display: "block", fontSize: 13, color: "var(--text-secondary)", marginBottom: 6 }}>Listen Address (UDP)</label>
-                    <input className="input" value={config.listen_addr || ""} onChange={e => update("listen_addr", e.target.value)} placeholder="127.0.0.1:5000" />
-                  </div>
-                  <div>
-                    <label style={{ display: "block", fontSize: 13, color: "var(--text-secondary)", marginBottom: 6 }}>Remote Server IP</label>
-                    <input className="input" value={config.remote_addr || ""} onChange={e => update("remote_addr", e.target.value)} placeholder="Server IP" />
-                  </div>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-                    <div>
-                      <label style={{ display: "block", fontSize: 13, color: "var(--text-secondary)", marginBottom: 6 }}>Remote Port</label>
-                      <input className="input" type="number" value={config.remote_port} onChange={e => update("remote_port", parseInt(e.target.value) || 0)} />
-                    </div>
-                    <div>
-                      <label style={{ display: "block", fontSize: 13, color: "var(--text-secondary)", marginBottom: 6 }}>Recv Port</label>
-                      <input className="input" type="number" value={config.recv_port} onChange={e => update("recv_port", parseInt(e.target.value) || 0)} />
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Remote Mode */}
-            {!isLocal && (
-              <div className="glass-card">
-                <h2 style={{ fontSize: 16, fontWeight: 600, marginBottom: 20, color: "var(--accent)" }}>Remote Mode</h2>
-                <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-                  <div>
-                    <label style={{ display: "block", fontSize: 13, color: "var(--text-secondary)", marginBottom: 6 }}>Listen Port</label>
-                    <input className="input" type="number" value={config.listen_port} onChange={e => update("listen_port", parseInt(e.target.value) || 0)} />
-                  </div>
-                  <div>
-                    <label style={{ display: "block", fontSize: 13, color: "var(--text-secondary)", marginBottom: 6 }}>Forward Address</label>
-                    <input className="input" value={config.forward_addr || ""} onChange={e => update("forward_addr", e.target.value)} placeholder="127.0.0.1:51820" />
-                  </div>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-                    <div>
-                      <label style={{ display: "block", fontSize: 13, color: "var(--text-secondary)", marginBottom: 6 }}>Client IP</label>
-                      <input className="input" value={config.client_ip || ""} onChange={e => update("client_ip", e.target.value)} />
-                    </div>
-                    <div>
-                      <label style={{ display: "block", fontSize: 13, color: "var(--text-secondary)", marginBottom: 6 }}>Client Port</label>
-                      <input className="input" type="number" value={config.client_port} onChange={e => update("client_port", parseInt(e.target.value) || 0)} />
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Spoof */}
-            <div className="glass-card">
-              <h2 style={{ fontSize: 16, fontWeight: 600, marginBottom: 20, color: "var(--accent)" }}>Spoof Settings</h2>
-              <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-                <div>
-                  <label style={{ display: "block", fontSize: 13, color: "var(--text-secondary)", marginBottom: 6 }}>Spoof IP</label>
-                  <input className="input" value={config.spoof_ip || ""} onChange={e => update("spoof_ip", e.target.value)} placeholder="Spoofed source IP" />
-                </div>
-                <div>
-                  <label style={{ display: "block", fontSize: 13, color: "var(--text-secondary)", marginBottom: 6 }}>Spoof Port</label>
-                  <input className="input" type="number" value={config.spoof_port} onChange={e => update("spoof_port", parseInt(e.target.value) || 0)} />
-                </div>
-                <div>
-                  <label style={{ display: "block", fontSize: 13, color: "var(--text-secondary)", marginBottom: 6 }}>Peer Spoof IP (expected source)</label>
-                  <input className="input" value={config.peer_spoof_ip || ""} onChange={e => update("peer_spoof_ip", e.target.value)} placeholder="Optional" />
+              <div className="field">
+                <label>Packet Auth PSK (Optional)</label>
+                <div style={{ display: "flex", gap: 6 }}>
+                  <input
+                    className="input"
+                    value={cfg.psk || ""}
+                    onChange={(e) => setCfg({ ...cfg, psk: e.target.value })}
+                    placeholder="Optional (empty = v3.1)"
+                  />
+                  <button type="button" className="btn sm" onClick={generatePSK}>Gen</button>
                 </div>
               </div>
             </div>
           </div>
-        </>
-      )}
 
-      {/* Spoof IPs Tab */}
-      {activeTab === "spoofips" && (
-        <div className="glass-card">
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
-            <h2 style={{ fontSize: 16, fontWeight: 600, color: "var(--accent)" }}>
-              Spoof IP List <span style={{ fontSize: 13, color: "var(--text-secondary)", fontWeight: 400 }}>({spoofCount} IPs)</span>
-            </h2>
-            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-              {saved && <span style={{ color: "var(--success)", fontSize: 13 }}>✓ Saved!</span>}
-              <button className="btn btn-primary" onClick={handleSaveSpoofIPs} disabled={savingIPs} style={{ fontSize: 13 }}>
-                {savingIPs ? "Saving..." : "Save IPs"}
+          <div className="panel span-6" data-ui>
+            <div className="panel-head">
+              <h2>{cfg.mode === "local" ? "Local Mode Endpoints" : "Remote Mode Endpoints"}</h2>
+            </div>
+            {cfg.mode === "local" ? (
+              <div className="form-grid">
+                <div className="field">
+                  <label>Listen Address (Local Proxy)</label>
+                  <input className="input" value={cfg.listen_addr} onChange={(e) => setCfg({ ...cfg, listen_addr: e.target.value })} placeholder="127.0.0.1:5000" />
+                </div>
+                <div className="field">
+                  <label>Remote Server IP</label>
+                  <input className="input" value={cfg.remote_addr} onChange={(e) => setCfg({ ...cfg, remote_addr: e.target.value })} placeholder="1.2.3.4" />
+                </div>
+                <div className="field">
+                  <label>Remote Port</label>
+                  <input className="input" type="number" value={cfg.remote_port} onChange={(e) => setCfg({ ...cfg, remote_port: +e.target.value })} />
+                </div>
+                <div className="field">
+                  <label>Receive Port</label>
+                  <input className="input" type="number" value={cfg.recv_port} onChange={(e) => setCfg({ ...cfg, recv_port: +e.target.value })} />
+                </div>
+              </div>
+            ) : (
+              <div className="form-grid">
+                <div className="field">
+                  <label>Listen Port</label>
+                  <input className="input" type="number" value={cfg.listen_port} onChange={(e) => setCfg({ ...cfg, listen_port: +e.target.value })} />
+                </div>
+                <div className="field">
+                  <label>Forward Address (Target Service)</label>
+                  <input className="input" value={cfg.forward_addr} onChange={(e) => setCfg({ ...cfg, forward_addr: e.target.value })} placeholder="127.0.0.1:51820" />
+                </div>
+                <div className="field">
+                  <label>Client IP (Local Server)</label>
+                  <input className="input" value={cfg.client_ip} onChange={(e) => setCfg({ ...cfg, client_ip: e.target.value })} placeholder="5.6.7.8" />
+                </div>
+                <div className="field">
+                  <label>Client Port</label>
+                  <input className="input" type="number" value={cfg.client_port} onChange={(e) => setCfg({ ...cfg, client_port: +e.target.value })} />
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="panel span-12" data-ui>
+            <div className="panel-head"><h2>Spoof Parameters</h2></div>
+            <div className="form-grid">
+              <div className="field">
+                <label>Spoof Source IP (Single Fallback)</label>
+                <input className="input" value={cfg.spoof_ip} onChange={(e) => setCfg({ ...cfg, spoof_ip: e.target.value })} placeholder="10.0.0.1" />
+              </div>
+              <div className="field">
+                <label>Spoof Source Port</label>
+                <input className="input" type="number" value={cfg.spoof_port} onChange={(e) => setCfg({ ...cfg, spoof_port: +e.target.value })} />
+              </div>
+              <div className="field">
+                <label>Peer Spoof IP (Expected Incoming Source)</label>
+                <input className="input" value={cfg.peer_spoof_ip} onChange={(e) => setCfg({ ...cfg, peer_spoof_ip: e.target.value })} placeholder="Optional filter" />
+              </div>
+              <div className="field" style={{ alignContent: "end" }}>
+                <label style={{ display: "inline-flex", alignItems: "center", gap: 10, cursor: "pointer" }}>
+                  <input
+                    className="switch"
+                    type="checkbox"
+                    checked={cfg.enabled}
+                    onChange={(e) => setCfg({ ...cfg, enabled: e.target.checked })}
+                  />
+                  <span>Auto-start on panel boot</span>
+                </label>
+              </div>
+            </div>
+            <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 18 }}>
+              <button type="submit" className="btn primary" disabled={saving}>
+                {saving ? "Saving..." : t("save")}
               </button>
             </div>
           </div>
-          <p style={{ color: "var(--text-secondary)", fontSize: 13, marginBottom: 14 }}>
-            One IP per line. Supports single IPs, CIDR ranges, and dash ranges. These IPs are used by the tunnel as spoofed source addresses (round-robin).
+        </form>
+      )}
+
+      {tab === "ips" && (
+        <div className="panel" data-ui>
+          <div className="panel-head">
+            <h2>Spoof IP Pool</h2>
+            <span className="panel-meta num">{ipCount} active entries</span>
+          </div>
+          <p className="panel-meta" style={{ marginBottom: 12 }}>
+            One IP, CIDR, or range per line. Lines starting with # are ignored.
           </p>
           <textarea
-            className="input"
+            className="input ltr"
+            style={{ minHeight: 280, fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: 12 }}
             value={spoofIPs}
-            onChange={e => { setSpoofIPs(e.target.value); setSpoofCount(e.target.value.trim() ? e.target.value.trim().split("\n").filter(l => l.trim()).length : 0); }}
-            placeholder={"1.2.3.4\n10.0.0.0/24\n172.16.0.1-172.16.0.50"}
-            rows={16}
-            style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 12, resize: "vertical" }}
+            onChange={(e) => setSpoofIPs(e.target.value)}
+            placeholder={"1.1.1.1\n10.0.0.0/24\n192.168.1.1-192.168.1.50"}
           />
+          <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 14 }}>
+            <button type="button" className="btn primary" onClick={handleSaveIPs} disabled={saving}>
+              {saving ? "Saving..." : "Save Spoof IPs"}
+            </button>
+          </div>
         </div>
       )}
 
-      {/* Logs Tab */}
-      {activeTab === "logs" && (
-        <div className="glass-card">
-          <h2 style={{ fontSize: 16, fontWeight: 600, marginBottom: 16, color: "var(--accent)" }}>Live Logs</h2>
+      {tab === "peer" && (
+        <div className="panel" data-ui>
+          <div className="panel-head">
+            <h2>Opposite Server Peer Config</h2>
+            <div style={{ display: "flex", gap: 8 }}>
+              <button type="button" className="btn sm" onClick={copyPeerConfig} disabled={!peerConfig}>{t("copy")}</button>
+              <button type="button" className="btn sm primary" onClick={downloadPeerConfig} disabled={!peerConfig}>Download JSON</button>
+            </div>
+          </div>
+          <p className="panel-meta" style={{ marginBottom: 12 }}>
+            Generated configuration for the opposite peer ({cfg.mode === "local" ? "Remote Server" : "Local Client"}) with matching transports, ports, and PSK.
+          </p>
+          <pre className="conf-preview">
+            {peerConfig ? JSON.stringify(peerConfig, null, 2) : "Loading peer configuration..."}
+          </pre>
+        </div>
+      )}
+
+      {tab === "logs" && (
+        <div className="panel" data-ui>
+          <div className="toolbar">
+            <div className="toolbar-group">
+              <span className={`pill ${wsConnected ? "pos" : "neg"}`}>
+                {wsConnected ? "Connected" : "Disconnected"}
+              </span>
+              <button type="button" className="btn sm" onClick={() => setPaused(!paused)}>
+                {paused ? "Resume" : "Pause"}
+              </button>
+              <button type="button" className="btn sm" onClick={() => setLogs([])}>Clear</button>
+            </div>
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 12, cursor: "pointer" }}>
+              <span style={{ color: "var(--muted)" }}>Auto-scroll</span>
+              <input className="switch" type="checkbox" checked={autoScroll} onChange={(e) => setAutoScroll(e.target.checked)} />
+            </label>
+          </div>
           <div className="log-viewer">
-            {logs.length === 0 && (
-              <div style={{ color: "var(--text-secondary)", textAlign: "center", padding: 32 }}>
-                {status === "running" ? "Waiting for logs..." : "Start the tunnel to see logs."}
+            {logs.length === 0 ? (
+              <div style={{ color: "var(--muted)", textAlign: "center", paddingTop: 40 }}>
+                Waiting for log output...
               </div>
+            ) : (
+              logs.map((line, i) => <div key={i}>{line}</div>)
             )}
-            {logs.map((line, i) => (
-              <div key={i} className={line.includes("error") || line.includes("ERROR") ? "log-error" : line.includes("warn") ? "log-warn" : ""}>
-                {line}
-              </div>
-            ))}
+            <div ref={logEndRef} />
           </div>
         </div>
       )}
@@ -411,10 +504,10 @@ function EditContent() {
   );
 }
 
-export default function EditPage() {
+export default function EditTunnelPage() {
   return (
-    <Suspense fallback={<div style={{ color: "var(--text-secondary)" }}>Loading...</div>}>
-      <EditContent />
+    <Suspense fallback={<div className="panel-meta">Loading...</div>}>
+      <EditTunnelContent />
     </Suspense>
   );
 }

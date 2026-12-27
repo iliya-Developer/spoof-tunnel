@@ -3,35 +3,93 @@ import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import Link from "next/link";
 import { getBasePath, getLoginUrl } from "@/lib/basepath";
+import { useUI } from "@/lib/i18n";
 
-const NAV_ITEMS = [
-  { path: "/dashboard", icon: "📊", label: "Dashboard" },
-  { path: "/dashboard/tunnels", icon: "🔗", label: "Tunnels" },
-  { path: "/dashboard/tester", icon: "🔬", label: "Spoof Tester" },
-  { path: "/dashboard/settings", icon: "🔒", label: "Settings" },
-];
+function NavIcon({ name }: { name: string }) {
+  switch (name) {
+    case "overview":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+          <rect x="3" y="3" width="7" height="9" rx="1" />
+          <rect x="14" y="3" width="7" height="5" rx="1" />
+          <rect x="14" y="12" width="7" height="9" rx="1" />
+          <rect x="3" y="16" width="7" height="5" rx="1" />
+        </svg>
+      );
+    case "tunnels":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+          <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" strokeLinecap="round" />
+          <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" strokeLinecap="round" />
+        </svg>
+      );
+    case "tester":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+          <path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case "logs":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+          <path d="M3 12h4l3-7 4 14 3-7h4" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case "settings":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+          <circle cx="12" cy="12" r="3" />
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+        </svg>
+      );
+    default:
+      return null;
+  }
+}
+
+function ThemeIcon({ theme }: { theme: string }) {
+  return theme === "dark" ? (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" strokeLinecap="round" />
+    </svg>
+  ) : (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+      <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const [collapsed, setCollapsed] = useState(false);
-  const [mobileOpen, setMobileOpen] = useState(false);
+  const { lang, setLang, theme, setTheme, t } = useUI();
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const basePath = getBasePath();
+
+  const navItems = [
+    { key: "overview", path: "/dashboard/", label: t("nav_overview") },
+    { key: "tunnels", path: "/dashboard/tunnels/", label: t("nav_tunnels") },
+    { key: "tester", path: "/dashboard/tester/", label: t("nav_tester") },
+    { key: "logs", path: "/dashboard/logs/", label: t("nav_logs") },
+    { key: "settings", path: "/dashboard/settings/", label: t("nav_settings") },
+  ];
 
   useEffect(() => {
     const token = localStorage.getItem("token");
     if (!token) window.location.href = getLoginUrl();
   }, []);
 
-  // Close mobile menu on route change
   useEffect(() => {
-    setMobileOpen(false);
+    setDrawerOpen(false);
   }, [pathname]);
 
-  // Prevent body scroll when mobile menu is open
-  useEffect(() => {
-    document.body.style.overflow = mobileOpen ? "hidden" : "";
-    return () => { document.body.style.overflow = ""; };
-  }, [mobileOpen]);
+  const isActive = (itemPath: string, key: string) => {
+    const full = basePath + itemPath;
+    const cleanPath = (pathname || "").replace(/\/+$/, "");
+    const cleanFull = full.replace(/\/+$/, "");
+    if (key === "overview") return cleanPath === cleanFull;
+    return cleanPath === cleanFull || cleanPath.startsWith(cleanFull + "/");
+  };
 
   const handleLogout = () => {
     localStorage.removeItem("token");
@@ -39,132 +97,157 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   };
 
   return (
-    <div className="app-layout">
-      {/* Top Bar */}
-      <header className="top-bar">
-        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-          {/* Hamburger - mobile only */}
+    <div className="app">
+      {/* Desktop Icon Rail */}
+      <aside className="rail" aria-label="Primary navigation">
+        <div className="brand-mark" title="Spoof Tunnel v3.2.0">
+          <svg width="24" height="24" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+            <rect x="2" y="2" width="24" height="24" rx="5" stroke="currentColor" strokeWidth="1.8" />
+            <path d="M7 14h4l2-5 3 10 2-5h3" stroke="var(--accent)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </div>
+        <nav className="rail-nav">
+          {navItems.map((item) => (
+            <Link
+              key={item.key}
+              href={basePath + item.path}
+              className="rail-btn"
+              aria-current={isActive(item.path, item.key) ? "page" : undefined}
+              title={item.label}
+              aria-label={item.label}
+            >
+              <NavIcon name={item.key} />
+            </Link>
+          ))}
+        </nav>
+        <div className="rail-bottom">
           <button
-            className="hamburger-btn"
-            onClick={() => setMobileOpen(!mobileOpen)}
-            aria-label="Toggle menu"
+            type="button"
+            className="rail-chip"
+            onClick={() => setLang(lang === "en" ? "fa" : "en")}
+            title="Switch language"
           >
-            <span className={`hamburger-icon ${mobileOpen ? "open" : ""}`}>
-              <span /><span /><span />
-            </span>
+            {lang === "en" ? "FA" : "EN"}
           </button>
-          <div style={{
-            width: 32, height: 32, borderRadius: 8,
-            background: "linear-gradient(135deg, #6366f1, #8b5cf6)",
-            display: "flex", alignItems: "center", justifyContent: "center",
-            fontSize: 12, fontWeight: 700, color: "white",
-          }}>
-            SP
-          </div>
-          <span className="brand-title">Spoof Tunnel v3.1.0</span>
-        </div>
-        <div className="header-actions">
-          <a
-            href="https://github.com/ParsaKSH/spoof-tunnel"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="header-link-btn"
+          <button
+            type="button"
+            className="rail-chip"
+            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+            title="Switch theme"
+            aria-label="Switch theme"
           >
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
-              <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z" />
+            <ThemeIcon theme={theme} />
+          </button>
+          <button
+            type="button"
+            className="rail-btn"
+            onClick={handleLogout}
+            title={t("sign_out")}
+            aria-label={t("sign_out")}
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
-            <span className="hide-mobile">GitHub</span>
-          </a>
-          <a
-            href="https://nowpayments.io/donation/ParsaKSH"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="donate-btn"
-          >
-            ❤️ <span className="hide-mobile">Donate</span>
-          </a>
+          </button>
         </div>
-      </header>
+      </aside>
 
-      <div style={{ display: "flex", flex: 1, position: "relative" }}>
-        {/* Mobile Overlay */}
-        {mobileOpen && (
-          <div className="mobile-overlay" onClick={() => setMobileOpen(false)} />
-        )}
-
-        {/* Sidebar */}
-        <aside className={`sidebar ${collapsed ? "collapsed" : ""} ${mobileOpen ? "mobile-open" : ""}`}>
-          {/* Nav */}
-          <nav style={{ padding: "12px 8px", flex: 1 }}>
-            {NAV_ITEMS.map((item) => {
-              const href = basePath + item.path;
-              const isActive = pathname === href ||
-                (item.path !== "/dashboard" && pathname?.startsWith(href));
-              return (
-                <Link
-                  key={item.path}
-                  href={href}
-                  className={`sidebar-item ${isActive ? "active" : ""}`}
-                  style={{ marginBottom: 4 }}
-                  onClick={() => setMobileOpen(false)}
-                >
-                  <span style={{ fontSize: 18 }}>{item.icon}</span>
-                  <span>{item.label}</span>
-                </Link>
-              );
-            })}
-          </nav>
-
-          {/* Bottom */}
-          <div style={{ padding: "12px 8px", borderTop: "1px solid var(--border)" }}>
+      <div style={{ minWidth: 0, display: "flex", flexDirection: "column" }}>
+        {/* Mobile Sticky Top Bar */}
+        <header className="mobile-bar">
+          <div className="mobile-brand">
+            <svg width="22" height="22" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+              <rect x="2" y="2" width="24" height="24" rx="5" stroke="currentColor" strokeWidth="1.8" />
+              <path d="M7 14h4l2-5 3 10 2-5h3" stroke="var(--accent)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            <span>Spoof Tunnel</span>
+          </div>
+          <div className="mobile-bar-actions">
             <button
-              className="sidebar-item hide-mobile"
-              onClick={() => setCollapsed(!collapsed)}
-              style={{ width: "100%", border: "none", cursor: "pointer", background: "none" }}
+              type="button"
+              className="rail-chip"
+              onClick={() => setLang(lang === "en" ? "fa" : "en")}
             >
-              <span style={{ fontSize: 18 }}>{collapsed ? "→" : "←"}</span>
-              {!collapsed && <span>Collapse</span>}
+              {lang === "en" ? "FA" : "EN"}
             </button>
             <button
-              className="sidebar-item"
-              onClick={handleLogout}
-              style={{ width: "100%", border: "none", cursor: "pointer", background: "none", color: "var(--danger)" }}
+              type="button"
+              className="rail-chip"
+              onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+              aria-label="Switch theme"
             >
-              <span style={{ fontSize: 18 }}>🚪</span>
-              <span>Logout</span>
+              <ThemeIcon theme={theme} />
+            </button>
+            <button
+              type="button"
+              className="rail-chip"
+              onClick={() => setDrawerOpen(true)}
+              aria-label="Open menu"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                <path d="M4 7h16M4 12h16M4 17h16" strokeLinecap="round" />
+              </svg>
             </button>
           </div>
-        </aside>
+        </header>
 
-        {/* Main */}
-        <main className="main-content">
-          {children}
-        </main>
+        <main className="canvas">{children}</main>
       </div>
 
-      {/* Footer */}
-      <footer className="app-footer">
-        <span>Spoof Tunnel v3.1.0 — Rust Transport Engine</span>
-        <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
-          <a
-            href="https://github.com/ParsaKSH/spoof-tunnel"
-            target="_blank"
-            rel="noopener noreferrer"
-            style={{ color: "var(--text-secondary)", textDecoration: "none" }}
+      {/* Mobile 5-Tab Bottom Navigation */}
+      <nav className="mobile-bottom-nav" aria-label="Mobile navigation">
+        {navItems.map((item) => (
+          <Link
+            key={item.key}
+            href={basePath + item.path}
+            className="mnav-btn"
+            aria-current={isActive(item.path, item.key) ? "page" : undefined}
           >
-            GitHub
-          </a>
-          <a
-            href="https://nowpayments.io/donation/ParsaKSH"
-            target="_blank"
-            rel="noopener noreferrer"
-            style={{ color: "var(--text-secondary)", textDecoration: "none" }}
-          >
-            ❤️ Donate
-          </a>
-          <span>© {new Date().getFullYear()} ParsaKSH</span>
-        </div>
-      </footer>
+            <NavIcon name={item.key} />
+            <span>{item.label}</span>
+          </Link>
+        ))}
+      </nav>
+
+      {/* Mobile Slide-Over Drawer */}
+      {drawerOpen && (
+        <>
+          <div className="mobile-drawer-backdrop" onClick={() => setDrawerOpen(false)} />
+          <aside className="mobile-drawer" aria-label="Full navigation">
+            <div className="drawer-head">
+              <strong>Spoof Tunnel v3.2.0</strong>
+              <button type="button" className="btn sm" onClick={() => setDrawerOpen(false)}>
+                {t("close")}
+              </button>
+            </div>
+            {navItems.map((item) => (
+              <Link
+                key={item.key}
+                href={basePath + item.path}
+                className="drawer-item"
+                aria-current={isActive(item.path, item.key) ? "page" : undefined}
+                onClick={() => setDrawerOpen(false)}
+              >
+                <NavIcon name={item.key} />
+                <span>{item.label}</span>
+              </Link>
+            ))}
+            <div className="drawer-footer">
+              <a
+                href="https://github.com/iliya-Developer/spoof-tunnel"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn sm"
+              >
+                GitHub Repository
+              </a>
+              <button type="button" className="btn danger" onClick={handleLogout}>
+                {t("sign_out")}
+              </button>
+            </div>
+          </aside>
+        </>
+      )}
     </div>
   );
 }

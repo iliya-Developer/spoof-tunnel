@@ -1,20 +1,24 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, setToken } from "@/lib/api";
+import { useUI } from "@/lib/i18n";
 
 export default function SettingsPage() {
+  const { lang, setLang, theme, setTheme, t, toast } = useUI();
   const [oldPass, setOldPass] = useState("");
   const [newPass, setNewPass] = useState("");
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState("");
-  const [success, setSuccess] = useState("");
   const [loading, setLoading] = useState(false);
+  const [sys, setSys] = useState<any>(null);
+
+  useEffect(() => {
+    api.system().then(setSys).catch(() => {});
+  }, []);
 
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
-    setSuccess("");
-
     if (newPass !== confirm) {
       setError("Passwords do not match");
       return;
@@ -23,12 +27,11 @@ export default function SettingsPage() {
       setError("Password must be at least 6 characters");
       return;
     }
-
     setLoading(true);
     try {
       const data = await api.changePassword(oldPass, newPass);
       if (data.token) setToken(data.token);
-      setSuccess("Password changed successfully!");
+      toast("Password updated");
       setOldPass("");
       setNewPass("");
       setConfirm("");
@@ -41,39 +44,76 @@ export default function SettingsPage() {
 
   return (
     <div>
-      <h1 style={{ fontSize: 28, fontWeight: 700, marginBottom: 32 }}>Settings</h1>
+      <div className="title-row">
+        <div className="title-left">
+          <h1>{t("settings_title")}</h1>
+          <p className="title-sub">{t("settings_sub")}</p>
+        </div>
+      </div>
 
-      <div className="glass-card" style={{ maxWidth: 480 }}>
-        <h2 style={{ fontSize: 18, fontWeight: 600, marginBottom: 24 }}>Change Password</h2>
+      <div className="panel" data-ui>
+        <div className="settings-row">
+          <div className="settings-info">
+            <h3>Interface Preferences</h3>
+            <p>Switch between English (LTR) and Persian (RTL), or toggle dark and light terminal themes.</p>
+          </div>
+          <div className="form-grid">
+            <div className="field">
+              <label>Language</label>
+              <select className="input" value={lang} onChange={(e) => setLang(e.target.value as "en" | "fa")}>
+                <option value="en">English (LTR)</option>
+                <option value="fa">فارسی (RTL)</option>
+              </select>
+            </div>
+            <div className="field">
+              <label>Theme</label>
+              <select className="input" value={theme} onChange={(e) => setTheme(e.target.value as "dark" | "light")}>
+                <option value="dark">Dark Terminal</option>
+                <option value="light">Light Terminal</option>
+              </select>
+            </div>
+          </div>
+        </div>
 
-        {error && (
-          <div style={{ background: "#ef444420", border: "1px solid #ef4444", borderRadius: 8, padding: "10px 14px", marginBottom: 20, color: "#ef4444", fontSize: 13 }}>
-            {error}
+        <div className="settings-row">
+          <div className="settings-info">
+            <h3>Admin Password</h3>
+            <p>Update the panel administrator password. Active sessions remain valid with the refreshed token.</p>
           </div>
-        )}
-        {success && (
-          <div style={{ background: "#22c55e20", border: "1px solid #22c55e", borderRadius: 8, padding: "10px 14px", marginBottom: 20, color: "#22c55e", fontSize: 13 }}>
-            {success}
-          </div>
-        )}
+          <form onSubmit={handleChangePassword} className="login-form" style={{ maxWidth: 420 }}>
+            {error && <div className="login-error">{error}</div>}
+            <div className="field">
+              <label>Current Password</label>
+              <input className="input" type="password" value={oldPass} onChange={(e) => setOldPass(e.target.value)} required />
+            </div>
+            <div className="field">
+              <label>New Password</label>
+              <input className="input" type="password" value={newPass} onChange={(e) => setNewPass(e.target.value)} required />
+            </div>
+            <div className="field">
+              <label>Confirm New Password</label>
+              <input className="input" type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} required />
+            </div>
+            <div>
+              <button className="btn primary" type="submit" disabled={loading}>
+                {loading ? "Updating..." : "Update Password"}
+              </button>
+            </div>
+          </form>
+        </div>
 
-        <form onSubmit={handleChangePassword} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-          <div>
-            <label style={{ display: "block", fontSize: 13, color: "var(--text-secondary)", marginBottom: 6 }}>Current Password</label>
-            <input className="input" type="password" value={oldPass} onChange={(e) => setOldPass(e.target.value)} required />
+        <div className="settings-row">
+          <div className="settings-info">
+            <h3>Runtime & Kernel</h3>
+            <p>Host capabilities detected by the panel backend.</p>
           </div>
-          <div>
-            <label style={{ display: "block", fontSize: 13, color: "var(--text-secondary)", marginBottom: 6 }}>New Password</label>
-            <input className="input" type="password" value={newPass} onChange={(e) => setNewPass(e.target.value)} required />
+          <div className="kv-list" style={{ maxWidth: 420 }}>
+            <div className="kv-row"><span>Panel Version</span><span className="num">{sys?.panel_version || "3.2.0"}</span></div>
+            <div className="kv-row"><span>Hostname</span><span className="num">{sys?.hostname || "-"}</span></div>
+            <div className="kv-row"><span>OS / Arch</span><span className="num">{sys ? `${sys.os} / ${sys.arch}` : "-"}</span></div>
+            <div className="kv-row"><span>XDP Kernel BTF</span><span className="num">{sys?.xdp_supported ? "Supported" : "Not detected"}</span></div>
           </div>
-          <div>
-            <label style={{ display: "block", fontSize: 13, color: "var(--text-secondary)", marginBottom: 6 }}>Confirm New Password</label>
-            <input className="input" type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} required />
-          </div>
-          <button className="btn btn-primary" type="submit" disabled={loading} style={{ marginTop: 8 }}>
-            {loading ? "Changing..." : "Change Password"}
-          </button>
-        </form>
+        </div>
       </div>
     </div>
   );

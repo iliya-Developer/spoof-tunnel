@@ -1,9 +1,11 @@
 "use client";
 import { useState } from "react";
-import { api, setToken } from "@/lib/api";
+import { setToken } from "@/lib/api";
 import { getBasePath } from "@/lib/basepath";
+import { useUI } from "@/lib/i18n";
 
 export default function LoginPage() {
+  const { lang, setLang, theme, setTheme, t } = useUI();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -15,8 +17,6 @@ export default function LoginPage() {
     setLoading(true);
 
     try {
-      // Use a direct raw fetch for login — bypasses the 401 redirect
-      // in api.request() so wrong password never causes a page reload.
       const base = getBasePath();
       const apiBase = `${window.location.origin}${base}/api`;
 
@@ -26,23 +26,17 @@ export default function LoginPage() {
         body: JSON.stringify({ username, password }),
       });
 
-      const data = await res.json();
-
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         const msg = data.error || "Login failed";
-        if (msg === "invalid credentials") {
-          setError("Invalid username or password");
-        } else {
-          setError(msg);
-        }
+        setError(msg === "invalid credentials" ? "Invalid username or password" : msg);
         return;
       }
 
-      // Success — save token and go to dashboard
       if (data.token) {
         setToken(data.token);
       }
-      window.location.href = base + "/dashboard";
+      window.location.href = base + "/dashboard/";
     } catch (err: any) {
       setError(err.message || "Connection error");
     } finally {
@@ -51,83 +45,72 @@ export default function LoginPage() {
   };
 
   return (
-    <div style={{
-      minHeight: "100vh",
-      display: "flex",
-      alignItems: "center",
-      justifyContent: "center",
-      background: "radial-gradient(ellipse at top, #1a1a2e 0%, #0a0a0f 70%)",
-    }}>
-      <div style={{
-        background: "rgba(22, 22, 31, 0.9)",
-        backdropFilter: "blur(20px)",
-        border: "1px solid var(--border)",
-        borderRadius: "20px",
-        padding: "48px",
-        width: "420px",
-        boxShadow: "0 25px 50px -12px rgba(0,0,0,0.5)",
-      }}>
-        {/* Logo */}
-        <div style={{ textAlign: "center", marginBottom: "32px" }}>
-          <div style={{
-            width: 56, height: 56, borderRadius: 16,
-            background: "linear-gradient(135deg, #6366f1, #8b5cf6)",
-            display: "inline-flex", alignItems: "center", justifyContent: "center",
-            fontSize: 24, fontWeight: 700, color: "white", marginBottom: 16,
-          }}>
-            SP
+    <div className="login-shell">
+      <div className="login-card" data-ui>
+        <div className="login-top">
+          <div className="login-brand">
+            <svg width="26" height="26" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+              <rect x="2" y="2" width="24" height="24" rx="5" stroke="currentColor" strokeWidth="1.8" />
+              <path d="M7 14h4l2-5 3 10 2-5h3" stroke="var(--accent)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            <h1>{t("brand")}</h1>
           </div>
-          <h1 style={{ fontSize: 24, fontWeight: 700, marginBottom: 4 }}>Spoof Panel</h1>
-          <p style={{ color: "var(--text-secondary)", fontSize: 14 }}>Sign in to your account</p>
+          <div style={{ display: "flex", gap: 6 }}>
+            <button
+              type="button"
+              className="rail-chip"
+              onClick={() => setLang(lang === "en" ? "fa" : "en")}
+              title="Switch language"
+            >
+              {lang === "en" ? "FA" : "EN"}
+            </button>
+            <button
+              type="button"
+              className="rail-chip"
+              onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+              aria-label="Switch theme"
+            >
+              {theme === "dark" ? (
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" strokeLinecap="round" /></svg>
+              ) : (
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" strokeLinecap="round" strokeLinejoin="round" /></svg>
+              )}
+            </button>
+          </div>
         </div>
 
-        {error && (
-          <div style={{
-            background: "#ef444420", border: "1px solid #ef4444",
-            borderRadius: 8, padding: "10px 14px", marginBottom: 20,
-            color: "#ef4444", fontSize: 13,
-          }}>
-            {error}
-          </div>
-        )}
+        <p className="login-sub">{t("login_sub")}</p>
 
-        <form onSubmit={handleLogin}>
-          <div style={{ marginBottom: 20 }}>
-            <label style={{ display: "block", fontSize: 13, color: "var(--text-secondary)", marginBottom: 6 }}>
-              Username
-            </label>
+        <form onSubmit={handleLogin} className="login-form">
+          {error && <div className="login-error">{error}</div>}
+
+          <div className="field">
+            <label htmlFor="login-user">{t("username")}</label>
             <input
+              id="login-user"
               className="input"
               type="text"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              placeholder="Enter username"
               autoFocus
               required
             />
           </div>
 
-          <div style={{ marginBottom: 28 }}>
-            <label style={{ display: "block", fontSize: 13, color: "var(--text-secondary)", marginBottom: 6 }}>
-              Password
-            </label>
+          <div className="field">
+            <label htmlFor="login-pass">{t("password")}</label>
             <input
+              id="login-pass"
               className="input"
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="Enter password"
               required
             />
           </div>
 
-          <button
-            className="btn btn-primary"
-            type="submit"
-            disabled={loading}
-            style={{ width: "100%", justifyContent: "center", padding: "12px", fontSize: 15 }}
-          >
-            {loading ? "Signing in..." : "Sign In"}
+          <button className="btn primary" type="submit" disabled={loading} style={{ width: "100%" }}>
+            {loading ? t("signing_in") : t("sign_in")}
           </button>
         </form>
       </div>
