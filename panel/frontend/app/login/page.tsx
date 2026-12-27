@@ -5,7 +5,7 @@ import { getBasePath } from "@/lib/basepath";
 import { useUI } from "@/lib/i18n";
 
 export default function LoginPage() {
-  const { lang, setLang, theme, setTheme, t } = useUI();
+  const { lang, setLang, t } = useUI();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -45,47 +45,61 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="login-shell">
-      <div className="login-card" data-ui>
-        <div className="login-top">
-          <div className="login-brand">
-            <svg width="26" height="26" viewBox="0 0 28 28" fill="none" aria-hidden="true">
-              <rect x="2" y="2" width="24" height="24" rx="5" stroke="currentColor" strokeWidth="1.8" />
-              <path d="M7 14h4l2-5 3 10 2-5h3" stroke="var(--accent)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-            <h1>{t("brand")}</h1>
-          </div>
-          <div style={{ display: "flex", gap: 6 }}>
-            <button
-              type="button"
-              className="rail-chip"
-              onClick={() => setLang(lang === "en" ? "fa" : "en")}
-              title="Switch language"
-            >
-              {lang === "en" ? "FA" : "EN"}
-            </button>
-            <button
-              type="button"
-              className="rail-chip"
-              onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-              aria-label="Switch theme"
-            >
-              {theme === "dark" ? (
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" strokeLinecap="round" /></svg>
-              ) : (
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" strokeLinecap="round" strokeLinejoin="round" /></svg>
-              )}
-            </button>
-          </div>
+    <div className="login-bg">
+      <div className="login-box">
+        <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 8 }}>
+          <button
+            type="button"
+            className="header-link-btn"
+            onClick={() => setLang(lang === "en" ? "fa" : "en")}
+          >
+            {lang === "en" ? "FA" : "EN"}
+          </button>
         </div>
 
-        <p className="login-sub">{t("login_sub")}</p>
+        <div style={{ textAlign: "center", marginBottom: 28 }}>
+          <div
+            style={{
+              width: 56,
+              height: 56,
+              borderRadius: 16,
+              background: "linear-gradient(135deg, #6366f1, #8b5cf6)",
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              fontSize: 22,
+              fontWeight: 700,
+              color: "white",
+              marginBottom: 14,
+            }}
+          >
+            SP
+          </div>
+          <h1 style={{ fontSize: 24, fontWeight: 700, margin: "0 0 4px" }}>Spoof Panel</h1>
+          <p style={{ color: "var(--text-secondary)", fontSize: 13, margin: 0 }}>{t("login_sub")}</p>
+        </div>
 
-        <form onSubmit={handleLogin} className="login-form">
-          {error && <div className="login-error">{error}</div>}
+        {error && (
+          <div
+            style={{
+              background: "rgba(239, 68, 68, 0.14)",
+              border: "1px solid var(--danger)",
+              borderRadius: 8,
+              padding: "10px 14px",
+              marginBottom: 18,
+              color: "#f87171",
+              fontSize: 13,
+            }}
+          >
+            {error}
+          </div>
+        )}
 
-          <div className="field">
-            <label htmlFor="login-user">{t("username")}</label>
+        <form onSubmit={handleLogin} style={{ display: "grid", gap: 16 }}>
+          <div>
+            <label htmlFor="login-user" style={{ display: "block", fontSize: 13, color: "var(--text-secondary)", marginBottom: 6 }}>
+              {t("username")}
+            </label>
             <input
               id="login-user"
               className="input"
@@ -97,8 +111,10 @@ export default function LoginPage() {
             />
           </div>
 
-          <div className="field">
-            <label htmlFor="login-pass">{t("password")}</label>
+          <div>
+            <label htmlFor="login-pass" style={{ display: "block", fontSize: 13, color: "var(--text-secondary)", marginBottom: 6 }}>
+              {t("password")}
+            </label>
             <input
               id="login-pass"
               className="input"
@@ -109,7 +125,12 @@ export default function LoginPage() {
             />
           </div>
 
-          <button className="btn primary" type="submit" disabled={loading} style={{ width: "100%" }}>
+          <button
+            className="btn btn-primary"
+            type="submit"
+            disabled={loading}
+            style={{ width: "100%", padding: "12px", fontSize: 15, marginTop: 4 }}
+          >
             {loading ? t("signing_in") : t("sign_in")}
           </button>
         </form>

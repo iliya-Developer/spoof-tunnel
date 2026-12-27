@@ -4,7 +4,7 @@ import { api, setToken } from "@/lib/api";
 import { useUI } from "@/lib/i18n";
 
 export default function SettingsPage() {
-  const { lang, setLang, theme, setTheme, t, toast } = useUI();
+  const { lang, setLang, t, toast } = useUI();
   const [oldPass, setOldPass] = useState("");
   const [newPass, setNewPass] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -44,74 +44,69 @@ export default function SettingsPage() {
 
   return (
     <div>
-      <div className="title-row">
-        <div className="title-left">
-          <h1>{t("settings_title")}</h1>
-          <p className="title-sub">{t("settings_sub")}</p>
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">{t("settings_title")}</h1>
+          <p className="page-sub">{t("settings_sub")}</p>
         </div>
       </div>
 
-      <div className="panel" data-ui>
-        <div className="settings-row">
-          <div className="settings-info">
-            <h3>Interface Preferences</h3>
-            <p>Switch between English (LTR) and Persian (RTL), or toggle dark and light terminal themes.</p>
-          </div>
-          <div className="form-grid">
-            <div className="field">
-              <label>Language</label>
-              <select className="input" value={lang} onChange={(e) => setLang(e.target.value as "en" | "fa")}>
-                <option value="en">English (LTR)</option>
-                <option value="fa">فارسی (RTL)</option>
-              </select>
+      <div className="responsive-grid">
+        <div className="glass-card">
+          <h2 style={{ fontSize: 17, fontWeight: 600, marginBottom: 18 }}>Change Password</h2>
+          {error && (
+            <div style={{ background: "rgba(239,68,68,0.14)", border: "1px solid var(--danger)", borderRadius: 8, padding: "10px 14px", marginBottom: 16, color: "#f87171", fontSize: 13 }}>
+              {error}
             </div>
-            <div className="field">
-              <label>Theme</label>
-              <select className="input" value={theme} onChange={(e) => setTheme(e.target.value as "dark" | "light")}>
-                <option value="dark">Dark Terminal</option>
-                <option value="light">Light Terminal</option>
-              </select>
-            </div>
-          </div>
-        </div>
-
-        <div className="settings-row">
-          <div className="settings-info">
-            <h3>Admin Password</h3>
-            <p>Update the panel administrator password. Active sessions remain valid with the refreshed token.</p>
-          </div>
-          <form onSubmit={handleChangePassword} className="login-form" style={{ maxWidth: 420 }}>
-            {error && <div className="login-error">{error}</div>}
-            <div className="field">
-              <label>Current Password</label>
+          )}
+          <form onSubmit={handleChangePassword} style={{ display: "grid", gap: 14 }}>
+            <div>
+              <label style={{ display: "block", fontSize: 12, color: "var(--text-secondary)", marginBottom: 6 }}>Current Password</label>
               <input className="input" type="password" value={oldPass} onChange={(e) => setOldPass(e.target.value)} required />
             </div>
-            <div className="field">
-              <label>New Password</label>
+            <div>
+              <label style={{ display: "block", fontSize: 12, color: "var(--text-secondary)", marginBottom: 6 }}>New Password</label>
               <input className="input" type="password" value={newPass} onChange={(e) => setNewPass(e.target.value)} required />
             </div>
-            <div className="field">
-              <label>Confirm New Password</label>
+            <div>
+              <label style={{ display: "block", fontSize: 12, color: "var(--text-secondary)", marginBottom: 6 }}>Confirm New Password</label>
               <input className="input" type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} required />
             </div>
-            <div>
-              <button className="btn primary" type="submit" disabled={loading}>
-                {loading ? "Updating..." : "Update Password"}
-              </button>
-            </div>
+            <button className="btn btn-primary" type="submit" disabled={loading} style={{ marginTop: 4 }}>
+              {loading ? "Updating..." : "Update Password"}
+            </button>
           </form>
         </div>
 
-        <div className="settings-row">
-          <div className="settings-info">
-            <h3>Runtime & Kernel</h3>
-            <p>Host capabilities detected by the panel backend.</p>
+        <div style={{ display: "grid", gap: 20 }}>
+          <div className="glass-card">
+            <h2 style={{ fontSize: 17, fontWeight: 600, marginBottom: 14 }}>Language</h2>
+            <select className="input" value={lang} onChange={(e) => setLang(e.target.value as "en" | "fa")}>
+              <option value="en">English (LTR)</option>
+              <option value="fa">فارسی (RTL)</option>
+            </select>
           </div>
-          <div className="kv-list" style={{ maxWidth: 420 }}>
-            <div className="kv-row"><span>Panel Version</span><span className="num">{sys?.panel_version || "3.2.0"}</span></div>
-            <div className="kv-row"><span>Hostname</span><span className="num">{sys?.hostname || "-"}</span></div>
-            <div className="kv-row"><span>OS / Arch</span><span className="num">{sys ? `${sys.os} / ${sys.arch}` : "-"}</span></div>
-            <div className="kv-row"><span>XDP Kernel BTF</span><span className="num">{sys?.xdp_supported ? "Supported" : "Not detected"}</span></div>
+
+          <div className="glass-card">
+            <h2 style={{ fontSize: 17, fontWeight: 600, marginBottom: 14 }}>Runtime & Kernel</h2>
+            <div style={{ display: "grid", gap: 10, fontSize: 13 }}>
+              <div style={{ display: "flex", justifyContent: "space-between" }}>
+                <span style={{ color: "var(--text-secondary)" }}>Panel Version</span>
+                <span className="num">{sys?.panel_version || "3.2.1"}</span>
+              </div>
+              <div style={{ display: "flex", justifyContent: "space-between" }}>
+                <span style={{ color: "var(--text-secondary)" }}>Hostname</span>
+                <span className="num">{sys?.hostname || "-"}</span>
+              </div>
+              <div style={{ display: "flex", justifyContent: "space-between" }}>
+                <span style={{ color: "var(--text-secondary)" }}>OS / Arch</span>
+                <span className="num">{sys ? `${sys.os} / ${sys.arch}` : "-"}</span>
+              </div>
+              <div style={{ display: "flex", justifyContent: "space-between" }}>
+                <span style={{ color: "var(--text-secondary)" }}>XDP Kernel BTF</span>
+                <span className="num">{sys?.xdp_supported ? "Supported" : "Not detected"}</span>
+              </div>
+            </div>
           </div>
         </div>
       </div>

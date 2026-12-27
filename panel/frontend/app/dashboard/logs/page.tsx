@@ -103,32 +103,32 @@ function LogsContent() {
 
   return (
     <div>
-      <div className="title-row">
-        <div className="title-left">
-          <div className="title-head">
-            <h1>{t("logs_title")}</h1>
-            <span className={`pill ${connected ? "pos" : "neg"}`}>
-              {connected ? "Stream: Connected" : "Stream: Disconnected"}
+      <div className="page-header">
+        <div>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <h1 className="page-title">{t("logs_title")}</h1>
+            <span className={`badge ${connected ? "badge-success" : "badge-danger"}`}>
+              {connected ? "Connected" : "Disconnected"}
             </span>
           </div>
-          <p className="title-sub">{t("logs_sub")}</p>
+          <p className="page-sub">{t("logs_sub")}</p>
         </div>
-        <div className="title-actions">
-          <button type="button" className="btn" onClick={() => setPaused(!paused)}>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setPaused(!paused)}>
             {paused ? "Resume" : "Pause"}
           </button>
-          <button type="button" className="btn" onClick={downloadLogs} disabled={!logs.length}>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={downloadLogs} disabled={!logs.length}>
             Download
           </button>
-          <button type="button" className="btn" onClick={() => setLogs([])}>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setLogs([])}>
             Clear
           </button>
         </div>
       </div>
 
-      <div className="panel" data-ui>
-        <div className="toolbar">
-          <div className="toolbar-group" style={{ flex: 1 }}>
+      <div className="glass-card">
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, marginBottom: 14, flexWrap: "wrap" }}>
+          <div style={{ display: "flex", gap: 10, flex: 1, flexWrap: "wrap", minWidth: 0 }}>
             <select
               className="input"
               value={selectedId || ""}
@@ -151,20 +151,18 @@ function LogsContent() {
               style={{ maxWidth: 300 }}
             />
           </div>
-          <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 12, cursor: "pointer" }}>
-            <span style={{ color: "var(--muted)" }}>Auto-scroll</span>
-            <input
-              className="switch"
-              type="checkbox"
-              checked={autoScroll}
-              onChange={(e) => setAutoScroll(e.target.checked)}
-            />
+          <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 12, color: "var(--text-secondary)", cursor: "pointer" }}>
+            <span>Auto-scroll</span>
+            <span className="toggle">
+              <input type="checkbox" checked={autoScroll} onChange={(e) => setAutoScroll(e.target.checked)} />
+              <span className="slider" />
+            </span>
           </label>
         </div>
 
         <div className="log-viewer">
           {visibleLogs.length === 0 ? (
-            <div style={{ color: "var(--muted)", textAlign: "center", paddingTop: 40 }}>
+            <div style={{ color: "var(--text-secondary)", textAlign: "center", paddingTop: 40 }}>
               {selectedId ? "Waiting for log output from this tunnel..." : "Create a tunnel first to view logs."}
             </div>
           ) : (
@@ -181,7 +179,7 @@ function LogsContent() {
 
 export default function LogsPage() {
   return (
-    <Suspense fallback={<div className="panel-meta">Loading...</div>}>
+    <Suspense fallback={<div style={{ color: "var(--text-secondary)" }}>Loading...</div>}>
       <LogsContent />
     </Suspense>
   );

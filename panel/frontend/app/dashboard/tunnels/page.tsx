@@ -106,78 +106,81 @@ export default function TunnelsPage() {
 
   return (
     <div>
-      <div className="title-row">
-        <div className="title-left">
-          <h1>{t("tunnels_title")}</h1>
-          <p className="title-sub">{t("tunnels_sub")}</p>
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">{t("tunnels_title")}</h1>
+          <p className="page-sub">{t("tunnels_sub")}</p>
         </div>
-        <div className="title-actions">
-          <button type="button" className="btn primary" onClick={() => setShowCreate(true)}>
-            {t("new_tunnel")}
-          </button>
-        </div>
+        <button type="button" className="btn btn-primary" onClick={() => setShowCreate(true)}>
+          + {t("new_tunnel")}
+        </button>
       </div>
 
       {loading ? (
-        <div className="panel"><div className="panel-meta">Loading tunnels...</div></div>
+        <div className="glass-card" style={{ color: "var(--text-secondary)" }}>Loading tunnels...</div>
       ) : instances.length === 0 ? (
-        <div className="panel">
-          <div className="empty">
-            <div style={{ display: "grid", gap: 12, justifyItems: "center" }}>
-              <span>{t("no_tunnels")}</span>
-              <button type="button" className="btn primary" onClick={() => setShowCreate(true)}>
-                {t("create_tunnel")}
-              </button>
-            </div>
-          </div>
+        <div className="glass-card" style={{ textAlign: "center", padding: 48 }}>
+          <p style={{ color: "var(--text-secondary)", marginBottom: 16 }}>{t("no_tunnels")}</p>
+          <button type="button" className="btn btn-primary" onClick={() => setShowCreate(true)}>
+            + {t("create_tunnel")}
+          </button>
         </div>
       ) : (
-        <div className="grid">
+        <div style={{ display: "grid", gap: 16 }}>
           {instances.map((inst) => (
-            <div key={inst.id} className="panel span-12" data-ui>
-              <div className="toolbar" style={{ marginBottom: 10 }}>
-                <div className="toolbar-group">
-                  <Link href={`${basePath}/dashboard/tunnels/edit/?id=${inst.id}`} style={{ fontSize: 16, fontWeight: 600 }}>
-                    {inst.name}
-                  </Link>
-                  <span className="pill">{inst.mode.toUpperCase()}</span>
-                  <span className={`pill ${inst.status === "running" ? "pos" : inst.status === "error" ? "neg" : ""}`}>
-                    {inst.status}
-                  </span>
-                  {inst.xdp_interface && <span className="pill pos">XDP: {inst.xdp_interface}</span>}
-                  {inst.psk && <span className="pill">PSK</span>}
-                </div>
-                <label style={{ display: "inline-flex", alignItems: "center", gap: 8, cursor: "pointer", fontSize: 12 }}>
-                  <span style={{ color: "var(--muted)" }}>AutoStart</span>
-                  <input
-                    className="switch"
-                    type="checkbox"
-                    checked={inst.enabled}
-                    onChange={(e) => handleAutoStart(inst.id, e.target.checked)}
-                  />
-                </label>
-              </div>
+            <div key={inst.id} className="glass-card">
+              <div className="instance-card">
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 8 }}>
+                    <span className={`status-dot ${inst.status}`} />
+                    <Link
+                      href={`${basePath}/dashboard/tunnels/edit/?id=${inst.id}`}
+                      style={{ fontSize: 17, fontWeight: 600, color: "var(--text-primary)", textDecoration: "none" }}
+                    >
+                      {inst.name}
+                    </Link>
+                    <span className={`badge ${inst.mode === "local" ? "badge-accent" : "badge-success"}`}>
+                      {inst.mode}
+                    </span>
+                    <span className={`badge ${inst.status === "running" ? "badge-success" : inst.status === "error" ? "badge-danger" : "badge-neutral"}`}>
+                      {inst.status}
+                    </span>
+                    {inst.xdp_interface && <span className="badge badge-success">XDP: {inst.xdp_interface}</span>}
+                    {inst.psk && <span className="badge badge-accent">PSK</span>}
+                  </div>
 
-              <div className="toolbar" style={{ marginBottom: 0 }}>
-                <div className="toolbar-group panel-meta num" style={{ gap: 14 }}>
-                  <span>Send: {inst.send_transport}</span>
-                  <span>Recv: {inst.recv_transport}</span>
-                  {inst.remote_addr && <span>Remote: {inst.remote_addr}</span>}
-                  {inst.client_ip && <span>Client: {inst.client_ip}</span>}
-                  {inst.status === "running" && (
-                    <>
-                      <span>Uptime: {formatUptime(inst.uptime)}</span>
-                      <span>Up: {formatBytes(inst.stats?.up_bytes || 0)} ({formatRate(inst.stats?.up_bps || 0)})</span>
-                      <span>Down: {formatBytes(inst.stats?.down_bytes || 0)} ({formatRate(inst.stats?.down_bps || 0)})</span>
-                    </>
-                  )}
+                  <div className="num" style={{ display: "flex", gap: 14, flexWrap: "wrap", fontSize: 12, color: "var(--text-secondary)" }}>
+                    <span>Send: {inst.send_transport}</span>
+                    <span>Recv: {inst.recv_transport}</span>
+                    {inst.remote_addr && <span>Remote: {inst.remote_addr}</span>}
+                    {inst.client_ip && <span>Client: {inst.client_ip}</span>}
+                    {inst.status === "running" && (
+                      <>
+                        <span>Uptime: {formatUptime(inst.uptime)}</span>
+                        <span>Up: {formatBytes(inst.stats?.up_bytes || 0)} ({formatRate(inst.stats?.up_bps || 0)})</span>
+                        <span>Down: {formatBytes(inst.stats?.down_bytes || 0)} ({formatRate(inst.stats?.down_bps || 0)})</span>
+                      </>
+                    )}
+                  </div>
                 </div>
 
-                <div className="toolbar-group">
+                <div className="instance-actions">
+                  <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 12, color: "var(--text-secondary)", marginInlineEnd: 6 }}>
+                    <span>AutoStart</span>
+                    <span className="toggle">
+                      <input
+                        type="checkbox"
+                        checked={inst.enabled}
+                        onChange={(e) => handleAutoStart(inst.id, e.target.checked)}
+                      />
+                      <span className="slider" />
+                    </span>
+                  </label>
+
                   {inst.status !== "running" ? (
                     <button
                       type="button"
-                      className="btn sm primary"
+                      className="btn btn-success btn-sm"
                       onClick={() => handleAction(inst.id, "start")}
                       disabled={actionLoading === inst.id}
                     >
@@ -187,7 +190,7 @@ export default function TunnelsPage() {
                     <>
                       <button
                         type="button"
-                        className="btn sm danger"
+                        className="btn btn-danger btn-sm"
                         onClick={() => handleAction(inst.id, "stop")}
                         disabled={actionLoading === inst.id}
                       >
@@ -195,7 +198,7 @@ export default function TunnelsPage() {
                       </button>
                       <button
                         type="button"
-                        className="btn sm"
+                        className="btn btn-ghost btn-sm"
                         onClick={() => handleAction(inst.id, "restart")}
                         disabled={actionLoading === inst.id}
                       >
@@ -203,15 +206,16 @@ export default function TunnelsPage() {
                       </button>
                     </>
                   )}
-                  <Link href={`${basePath}/dashboard/logs/?id=${inst.id}`} className="btn sm">
+                  <Link href={`${basePath}/dashboard/logs/?id=${inst.id}`} className="btn btn-ghost btn-sm">
                     {t("nav_logs")}
                   </Link>
-                  <Link href={`${basePath}/dashboard/tunnels/edit/?id=${inst.id}`} className="btn sm">
+                  <Link href={`${basePath}/dashboard/tunnels/edit/?id=${inst.id}`} className="btn btn-ghost btn-sm">
                     {t("config")}
                   </Link>
                   <button
                     type="button"
-                    className="btn sm danger"
+                    className="btn btn-ghost btn-sm"
+                    style={{ color: "var(--danger)" }}
                     onClick={() => setDeleteTarget(inst)}
                   >
                     {t("delete")}
@@ -220,7 +224,9 @@ export default function TunnelsPage() {
               </div>
 
               {inst.status_error && (
-                <div className="login-error" style={{ marginTop: 12 }}>{inst.status_error}</div>
+                <div style={{ marginTop: 12, padding: "8px 12px", borderRadius: 8, background: "rgba(239,68,68,0.14)", color: "#f87171", fontSize: 12 }}>
+                  {inst.status_error}
+                </div>
               )}
             </div>
           ))}
@@ -229,12 +235,12 @@ export default function TunnelsPage() {
 
       {/* Create Modal */}
       {showCreate && (
-        <div className="modal-backdrop" onClick={() => setShowCreate(false)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <h2 style={{ fontSize: 18, fontWeight: 600, marginBottom: 16 }}>{t("create_tunnel")}</h2>
-            <form onSubmit={handleCreate} className="login-form">
-              <div className="field">
-                <label htmlFor="new-tunnel-name">Name</label>
+        <div className="modal-overlay" onClick={() => setShowCreate(false)}>
+          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+            <h2 style={{ fontSize: 18, fontWeight: 600, marginBottom: 18 }}>{t("create_tunnel")}</h2>
+            <form onSubmit={handleCreate} style={{ display: "grid", gap: 14 }}>
+              <div>
+                <label htmlFor="new-tunnel-name" style={{ display: "block", fontSize: 13, color: "var(--text-secondary)", marginBottom: 6 }}>Name</label>
                 <input
                   id="new-tunnel-name"
                   className="input"
@@ -245,8 +251,8 @@ export default function TunnelsPage() {
                   required
                 />
               </div>
-              <div className="field">
-                <label htmlFor="new-tunnel-mode">Mode</label>
+              <div>
+                <label htmlFor="new-tunnel-mode" style={{ display: "block", fontSize: 13, color: "var(--text-secondary)", marginBottom: 6 }}>Mode</label>
                 <select
                   id="new-tunnel-mode"
                   className="input"
@@ -257,9 +263,9 @@ export default function TunnelsPage() {
                   <option value="remote">Remote (Server)</option>
                 </select>
               </div>
-              <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 6 }}>
-                <button type="button" className="btn" onClick={() => setShowCreate(false)}>{t("cancel")}</button>
-                <button type="submit" className="btn primary">{t("create_tunnel")}</button>
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 8 }}>
+                <button type="button" className="btn btn-ghost" onClick={() => setShowCreate(false)}>{t("cancel")}</button>
+                <button type="submit" className="btn btn-primary">{t("create_tunnel")}</button>
               </div>
             </form>
           </div>
@@ -268,15 +274,15 @@ export default function TunnelsPage() {
 
       {/* Delete Confirmation Modal */}
       {deleteTarget && (
-        <div className="modal-backdrop" onClick={() => setDeleteTarget(null)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-overlay" onClick={() => setDeleteTarget(null)}>
+          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
             <h2 style={{ fontSize: 18, fontWeight: 600, marginBottom: 10 }}>Delete tunnel</h2>
-            <p style={{ color: "var(--muted)", marginBottom: 18 }}>
+            <p style={{ color: "var(--text-secondary)", marginBottom: 20 }}>
               Delete <strong>{deleteTarget.name}</strong>? Running processes will be stopped and config files removed.
             </p>
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-              <button type="button" className="btn" onClick={() => setDeleteTarget(null)}>{t("cancel")}</button>
-              <button type="button" className="btn danger" onClick={confirmDelete}>{t("delete")}</button>
+              <button type="button" className="btn btn-ghost" onClick={() => setDeleteTarget(null)}>{t("cancel")}</button>
+              <button type="button" className="btn btn-danger" onClick={confirmDelete}>{t("delete")}</button>
             </div>
           </div>
         </div>
